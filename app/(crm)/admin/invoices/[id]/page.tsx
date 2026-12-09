@@ -34,9 +34,13 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const inv = await getPrisma().invoice.findFirst({ where: { id, ...invoiceAccess(viewer) }, include: { lines: { orderBy: { position: "asc" } }, files: { orderBy: [{ kind: "asc" }, { position: "asc" }] } } });
   if (!inv) notFound();
   const supporting = inv.files.filter((f) => f.kind === "SUPPORTING");
-  const signed = inv.files.find((f) => f.kind === "SIGNED");
+  /* Every signed copy and every version, newest first (Genesis, 9 Dec 2026). */
+  const signedCopies = inv.files.filter((f) => f.kind === "SIGNED").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const signed = signedCopies[0];
+  const versions = inv.files.filter((f) => f.kind === "VERSION").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const owner = viewer.roles.includes("OWNER");
   const link = inv.files.find((f) => f.kind === "LINK");
-  const people = await getPrisma().user.findMany({ where: { id: { in: [inv.signatoryId, inv.signedById].filter((x): x is string => Boolean(x)) } }, select: { id: true, name: true, email: true } });
+  const people = await getPrisma().user.findMany({ where: { id: { in: [inv.signatoryId, inv.signedById, ...signedCopies.map((f) => f.uploadedById)].filter((x): x is string => Boolean(x)) } }, select: { id: true, name: true, email: true } });
   const nameOf = (uid: string | null) => people.find((p) => p.id === uid)?.name ?? people.find((p) => p.id === uid)?.email ?? "—";
   const clientLink = appUrl(`/invoice/${inv.token}`);
   const locked = inv.status === "PAID" || inv.status === "CANCELLED";
@@ -150,16 +154,33 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <p className="mt-3 break-all text-[0.8125rem] text-faint">Client link: {clientLink}</p>
           {inv.paymentUrl && <p className="break-all text-[0.8125rem] text-faint">Pay link: {inv.paymentUrl}</p>}
         </Card></div>
-        <Card title="Signature">
+        <Card title="Signature & files">
           {signed ? (
-            <p className="text-[0.9375rem] text-bone">Signed by {nameOf(inv.signedById)} · {dateTime(inv.signedAt)} · <a className="crm-link" href={`/api/crm/invoices/file/${signed.id}`} target="_blank" rel="noreferrer">signed copy ↗</a></p>
+            <p className="text-[0.9375rem] text-bone">Signed by {nameOf(inv.signedById)} · {dateTime(inv.signedAt)}</p>
           ) : (
             <p className="text-[0.9375rem] text-ash">Waiting for {nameOf(inv.signatoryId)} to sign. Download the invoice, sign it by hand, then upload the signed copy here; finance is told at once.</p>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <InvoiceUpload invoiceId={inv.id} kind="SIGNED" label={signed ? "Replace signed copy" : "Upload signed copy"} />
-            {signed && <form action={removeInvoiceFile}><input type="hidden" name="fileId" value={signed.id} /><button className="text-[0.8125rem] text-faint hover:text-[#dc2626]">Remove</button></form>}
+            <InvoiceUpload invoiceId={inv.id} kind="SIGNED" label={signed ? `Upload another signed copy (${inv.kind === "PROFORMA" ? "proforma" : "tax invoice"})` : `Upload signed ${inv.kind === "PROFORMA" ? "proforma" : "tax invoice"}`} />
           </div>
+          {/*
+            THE INVOICE'S FILES, ALL KEPT (Genesis, 9 Dec 2026): every signed copy (proforma and tax) and every
+            version of the PDF as it changed. Confidential: staff who can open this invoice see them here, and
+            admins in Assets → Files. Only an owner can take one off the list; Drive keeps it either way.
+          */}
+          {(signedCopies.length > 0 || versions.length > 0) && (
+            <ul className="mt-4 divide-y divide-[var(--glass-border)] border-t border-[var(--glass-border)] text-[0.875rem]">
+              {[...signedCopies.map((f) => ({ f, label: f.caption ?? "Signed copy", tag: "Signed" })), ...versions.map((f, i) => ({ f, label: (f.caption ?? "Version").replace(/ #[a-f0-9]+$/, ""), tag: `v${versions.length - i}` }))].map(({ f, label, tag }) => (
+                <li key={f.id} className="flex items-center gap-3 py-2">
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[0.75rem] ${tag === "Signed" ? "bg-[#16a34a]/15 text-[#4ade80]" : "bg-[var(--hover-wash)] text-ash"}`}>{tag}</span>
+                  <a className="min-w-0 flex-1 truncate text-bone hover:underline" href={`/api/crm/invoices/file/${f.id}`} target="_blank" rel="noreferrer" title={f.name}>{label}</a>
+                  <span className="shrink-0 text-[0.75rem] text-faint">{dateTime(f.createdAt)}{f.kind === "SIGNED" && f.uploadedById ? ` · ${nameOf(f.uploadedById)}` : ""}</span>
+                  {owner && <form action={removeInvoiceFile}><input type="hidden" name="fileId" value={f.id} /><button className="text-[0.75rem] text-faint hover:text-[#dc2626]" title="Takes it off this list and Assets; the file stays in Drive">Remove</button></form>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-[0.75rem] text-faint">Confidential. Every version and signed copy is kept here and in Assets → Files (admins only).</p>
         </Card>
         {!inv.workspaceId && <DriveCard id={inv.id} saved={await archivedPdf(`invoice:${inv.id}`).catch(() => null)} save={archiveInvoiceNow} what="invoice" />}
         <Card title="History">

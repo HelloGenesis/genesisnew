@@ -134,6 +134,8 @@ export async function saveInvoice(_: ActionState, form: FormData): Promise<Actio
   }
   await refreshInvoice(id!);
   if (!v.id) await assignSignatory(id!);
+  /* Every change kept as a version (lib/crm/archive). */
+  archiveLater("invoice", id!, "saved");
   /* The client's billing details, kept on the client the first time they're typed, so the next invoice and quote fill them in. */
   if (data.accountId) {
     const account = await prisma.account.findUnique({ where: { id: data.accountId }, select: { legalName: true, gstin: true, billingAddress: true, email: true } });
@@ -162,13 +164,14 @@ export async function sendInvoiceAction(_: ActionState, form: FormData): Promise
   if (form.get("intent") === "manual") {
     if (inv.status === "DRAFT") await getPrisma().invoice.update({ where: { id: inv.id }, data: { status: "SENT", sentAt: new Date() } });
     await syncQuoteFromInvoice(inv.id);
+    archiveLater("invoice", inv.id, "sent");
     await recordAuditLog({ action: "invoice.sent_manually", entity: "invoice", entityId: inv.id, actorId: viewer.id });
     done();
     return ok("Marked as sent.");
   }
   try {
     const { paymentUrl } = await sendInvoice(inv.id, text(form, "message", 2000), form.get("payment") === "on");
-    archiveLater("invoice", inv.id);
+    archiveLater("invoice", inv.id, "sent");
     await syncQuoteFromInvoice(inv.id);
     await recordAuditLog({ action: "invoice.sent", entity: "invoice", entityId: inv.id, actorId: viewer.id });
     done();
@@ -184,7 +187,7 @@ export async function markInvoicePaidAction(form: FormData) {
   const inv = await mine(viewer, text(form, "id"));
   if (!inv) return;
   await markInvoicePaid(inv.id);
-  archiveLater("invoice", inv.id);
+  archiveLater("invoice", inv.id, "paid");
   await recordAuditLog({ action: "invoice.marked_paid", entity: "invoice", entityId: inv.id, actorId: viewer.id });
   done();
 }
@@ -269,8 +272,12 @@ export async function removeInvoiceFile(form: FormData) {
   const id = text(form, "fileId");
   const file = id ? await getPrisma().invoiceFile.findUnique({ where: { id } }) : null;
   if (!file || !(await mine(viewer, file.invoiceId))) return;
+  /* Versions and signed copies are the record: only an owner can take one off, and it stays in Drive. */
+  if ((file.kind === "VERSION" || file.kind === "SIGNED") && !viewer.roles.includes("OWNER")) return;
   await getPrisma().invoiceFile.delete({ where: { id: file.id } });
-  if (file.kind === "SIGNED") await getPrisma().invoice.update({ where: { id: file.invoiceId }, data: { signedAt: null, signedById: null } });
+  await getPrisma().driveFile.deleteMany({ where: { driveId: file.driveId, folder: "invoices" } });
+  await recordAuditLog({ action: `invoice.file_removed`, entity: "invoice", entityId: file.invoiceId, actorId: viewer.id, metadata: { kind: file.kind, name: file.name } });
+  if (file.kind === "SIGNED" && !(await getPrisma().invoiceFile.count({ where: { invoiceId: file.invoiceId, kind: "SIGNED" } }))) await getPrisma().invoice.update({ where: { id: file.invoiceId }, data: { signedAt: null, signedById: null } });
   done();
 }
 

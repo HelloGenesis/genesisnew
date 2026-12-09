@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { recordAuditLog } from "@/lib/audit";
 import { getPrisma } from "@/lib/db";
+import { fileInAssets, invoiceKindLabel } from "@/lib/crm/archive";
 import { invoiceFolderId, uploadSmall } from "@/lib/crm/drive";
 import { appUrl, queueEmail } from "@/lib/crm/notify";
 import { notify } from "@/lib/crm/notifications";
@@ -37,10 +38,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!TYPES.test(file.type)) return NextResponse.json({ error: kind === "SIGNED" ? "Upload the signed invoice as a PDF or photo." : "Images (PNG, JPG, WebP) or a PDF." }, { status: 415 });
   try {
     const parent = await invoiceFolderId(invoice.id, invoice.number);
-    const driveId = await uploadSmall({ name: kind === "SIGNED" ? `Invoice ${invoice.number} - signed.${file.type === "application/pdf" ? "pdf" : file.type.split("/")[1]}` : file.name, mimeType: file.type, bytes: Buffer.from(await file.arrayBuffer()), parentId: parent });
     const count = await prisma.invoiceFile.count({ where: { invoiceId: invoice.id, kind } });
-    const row = await prisma.invoiceFile.create({ data: { invoiceId: invoice.id, kind, driveId, name: file.name.slice(0, 200), mimeType: file.type, size: file.size, caption: String(form.get("caption") ?? "").slice(0, 300) || null, position: count, uploadedById: viewer!.id } });
+    /* Every signed copy kept, named for what was signed: the proforma or the tax invoice (Genesis, 9 Dec 2026). */
+    const signedName = `${invoice.kind === "PROFORMA" ? "PI" : "Tax invoice"} ${invoice.number} - signed copy ${count + 1}.${file.type === "application/pdf" ? "pdf" : file.type.split("/")[1]}`;
+    const driveId = await uploadSmall({ name: kind === "SIGNED" ? signedName : file.name, mimeType: file.type, bytes: Buffer.from(await file.arrayBuffer()), parentId: parent });
+    const caption = kind === "SIGNED" ? `Signed ${invoiceKindLabel(invoice.kind).toLowerCase()}` : String(form.get("caption") ?? "").slice(0, 300) || null;
+    const row = await prisma.invoiceFile.create({ data: { invoiceId: invoice.id, kind, driveId, name: kind === "SIGNED" ? signedName : file.name.slice(0, 200), mimeType: file.type, size: file.size, caption, position: count, uploadedById: viewer!.id } });
     if (kind === "SIGNED") {
+      if (!invoice.workspaceId) await fileInAssets({ invoiceFileId: row.id, driveId, name: signedName, size: file.size, mimeType: file.type, accountId: invoice.accountId, note: `Invoice ${invoice.number} · ${caption}`, uploadedById: viewer!.id });
       await prisma.invoice.update({ where: { id: invoice.id }, data: { signedAt: new Date(), signedById: viewer!.id } });
       const finance = await prisma.staffRole.findMany({ where: { role: { in: ["FINANCE", "OWNER"] } }, select: { userId: true, user: { select: { email: true } } } });
       const who = viewer!.name ?? viewer!.email ?? "Someone";

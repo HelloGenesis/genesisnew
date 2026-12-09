@@ -240,7 +240,7 @@ export function FileLibrary({ mode, library }: { mode: "files" | "creatives"; li
                     <button type="button" disabled={busy === f.id} onClick={() => void sendOn(f, "client")} className="rounded-full border border-[var(--glass-border)] px-2.5 py-1 text-[0.75rem] text-ash hover:border-[#ffc516] hover:text-bone">Send to client</button>
                   </span>
                 )}
-                <Link href={`/admin/projects/${f.projectId}#files`} className="hidden shrink-0 text-[0.75rem] text-ash hover:text-bone lg:block">Project →</Link>
+                {f.projectId && <Link href={`/admin/projects/${f.projectId}#files`} className="hidden shrink-0 text-[0.75rem] text-ash hover:text-bone lg:block">Project →</Link>}
                 <span className="hidden shrink-0 text-right text-[0.75rem] text-faint sm:block">{size(f.size)}<br />{f.uploader} · {day(f.createdAt)}</span>
                 {opensOut(f) ? (
                   <a href={f.link!} target="_blank" rel="noopener noreferrer" aria-label={`Open ${f.name}`} className="grid size-9 shrink-0 place-items-center rounded-lg text-ash hover:bg-[var(--hover-wash)] hover:text-bone"><ExternalLink className="size-4" /></a>
@@ -258,7 +258,7 @@ export function FileLibrary({ mode, library }: { mode: "files" | "creatives"; li
           <div className="mb-3 flex items-center justify-between gap-3 text-white">
             <p className="min-w-0 truncate text-[0.9375rem]">{open.name} <span className="text-white/60">· {open.client} · {open.project}</span></p>
             <span className="flex shrink-0 items-center gap-3">
-              <Link href={`/admin/projects/${open.projectId}#files`} className="text-white/80 hover:text-white" aria-label="Open the project"><ExternalLink className="size-5" /></Link>
+              {open.projectId && <Link href={`/admin/projects/${open.projectId}#files`} className="text-white/80 hover:text-white" aria-label="Open the project"><ExternalLink className="size-5" /></Link>}
               <a href={`/api/crm/files/${open.id}?download=1`} className="text-white/80 hover:text-white" aria-label="Download"><Download className="size-5" /></a>
               <button type="button" onClick={() => setOpen(null)} aria-label="Close" className="text-white/80 hover:text-white"><X className="size-6" /></button>
             </span>
