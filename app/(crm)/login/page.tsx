@@ -6,6 +6,7 @@ import { isAuth0Configured } from "@/lib/auth0";
 import { cookies } from "next/headers";
 
 import { emailLoginEnabled, PENDING_COOKIE, readSignedEmail } from "@/lib/crm/email-login";
+import { googleLoginEnabled } from "@/lib/crm/google-login";
 import { devLoginEnabled, safeNext } from "@/lib/crm/session";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -35,7 +36,19 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         {isAuth0Configured() ? (
           <LoginPanel connections={connections()} next={target} />
         ) : emailLoginEnabled() ? (
-          <EmailCodeForm step={step === "code" ? "code" : "email"} error={error} next={target} sentTo={readSignedEmail((await cookies()).get(PENDING_COOKIE)?.value)} />
+          <>
+            {googleLoginEnabled() && step !== "code" && (
+              <>
+                {/* Sign in with Google (Genesis, 9 Dec 2026), for genesismedia.co accounts. */}
+                <a href={`/login/google${target ? `?next=${encodeURIComponent(target)}` : ""}`} className="crm-btn crm-btn-secondary mb-3 flex w-full items-center justify-center gap-2">
+                  <svg viewBox="0 0 24 24" className="size-4" aria-hidden><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6h-4a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z"/></svg>
+                  Continue with Google
+                </a>
+                <p className="mb-3 text-center text-[0.75rem] text-faint">For @genesismedia.co accounts · or use an email code</p>
+              </>
+            )}
+            <EmailCodeForm step={step === "code" ? "code" : "email"} error={error} next={target} sentTo={readSignedEmail((await cookies()).get(PENDING_COOKIE)?.value)} google={googleLoginEnabled()} />
+          </>
         ) : devLoginEnabled() ? (
           <form action="/login/dev" method="post" className="crm-card crm-pad space-y-4">
             <p className="crm-notice crm-notice-warn">Local development sign-in. Auth0 is not configured on this machine, so any email signs in without a code.</p>
@@ -67,10 +80,12 @@ const EMAIL_ERRORS: Record<string, string> = {
   expired: "That code has expired or was used up. Request a new one.",
   address: "Enter the email address the code was sent to, and the code.",
   unavailable: "Sign-in isn't available right now.",
+  google: "Google sign-in didn't go through. Use a @genesismedia.co Google account, or an email code.",
+  google_cancelled: "Google sign-in was cancelled.",
 };
 
 /** The email-code sign-in (lib/crm/email-login): plain form posts, so it works without JavaScript. */
-function EmailCodeForm({ step, error, next, sentTo }: { step: "email" | "code"; error?: string; next: string; sentTo: string | null }) {
+function EmailCodeForm({ step, error, next, sentTo, google }: { step: "email" | "code"; error?: string; next: string; sentTo: string | null; google?: boolean }) {
   const message = error ? EMAIL_ERRORS[error] : null;
   return step === "code" ? (
     <div className="crm-card crm-pad space-y-4">
@@ -96,7 +111,8 @@ function EmailCodeForm({ step, error, next, sentTo }: { step: "email" | "code"; 
         <button className="crm-btn crm-btn-primary w-full">Sign in</button>
       </form>
       <p className="text-[0.8125rem] text-faint">
-        No email? Check spam, or <Link className="crm-link" href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`}>use a different address</Link>.
+        No email? Check spam, or <Link className="crm-link" href={`/login${next ? `?next=${encodeURIComponent(next)}` : ""}`}>use a different address</Link>
+        {google && <>, or <a className="crm-link" href={`/login/google${next ? `?next=${encodeURIComponent(next)}` : ""}`}>continue with Google</a></>}.
       </p>
     </div>
   ) : (

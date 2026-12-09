@@ -13,6 +13,7 @@ import { assignSignatory, HOME_STATE, markInvoicePaid, newInvoiceToken, nextNumb
 import { invoiceScope, quoteScope } from "@/lib/crm/scope";
 import { can, requireStaff, type Viewer } from "@/lib/crm/session";
 import { RazorpayError, razorpay } from "@/lib/razorpay";
+import { syncQuoteFromInvoice } from "@/lib/crm/quote-invoice";
 
 /** Invoices: made by sales or finance; each person their own, super admins all (lib/crm/scope). */
 
@@ -160,6 +161,7 @@ export async function sendInvoiceAction(_: ActionState, form: FormData): Promise
   if (!inv.billToEmail && form.get("intent") !== "manual") return fail("Add the client's email first.");
   if (form.get("intent") === "manual") {
     if (inv.status === "DRAFT") await getPrisma().invoice.update({ where: { id: inv.id }, data: { status: "SENT", sentAt: new Date() } });
+    await syncQuoteFromInvoice(inv.id);
     await recordAuditLog({ action: "invoice.sent_manually", entity: "invoice", entityId: inv.id, actorId: viewer.id });
     done();
     return ok("Marked as sent.");
@@ -167,6 +169,7 @@ export async function sendInvoiceAction(_: ActionState, form: FormData): Promise
   try {
     const { paymentUrl } = await sendInvoice(inv.id, text(form, "message", 2000), form.get("payment") === "on");
     archiveLater("invoice", inv.id);
+    await syncQuoteFromInvoice(inv.id);
     await recordAuditLog({ action: "invoice.sent", entity: "invoice", entityId: inv.id, actorId: viewer.id });
     done();
     return ok(`Sent to ${inv.billToEmail}${paymentUrl && inv.status !== "PAID" ? " with a pay link" : ""}.`);

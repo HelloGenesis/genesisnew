@@ -6,8 +6,9 @@ import { getPrisma } from "@/lib/db";
 import type { InvoiceStatus } from "@/lib/generated/prisma/enums";
 import { date, money } from "@/lib/crm/catalog";
 import { INVOICE_STATUS } from "@/lib/crm/invoices";
-import { quoteRef } from "@/lib/crm/quote-templates";
+import { docRef, quoteRef } from "@/lib/crm/quote-templates";
 import { invoiceScope, quoteScope, isSuperAdmin } from "@/lib/crm/scope";
+import { invoicesForQuotes } from "@/lib/crm/quote-invoice";
 import { can, requireStaff } from "@/lib/crm/session";
 
 import { invoiceFromQuote } from "../actions/invoices";
@@ -28,6 +29,9 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
     prisma.invoice.aggregate({ where: { ...scope, status: "PAID", paidAt: { gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } }, _sum: { totalPaise: true }, _count: true }),
     prisma.quote.findMany({ where: { ...quoteScope(viewer), status: { notIn: ["DECLINED", "EXPIRED"] } }, orderBy: { updatedAt: "desc" }, take: 100, select: { id: true, number: true, title: true, company: true, contactName: true, totalPaise: true, status: true } }),
   ]);
+  /* Which quote each invoice bills, linked or matched by client and amount (Genesis, 2 Dec 2026). */
+  const allQuotes = await prisma.quote.findMany({ where: quoteScope(viewer), select: { id: true, number: true, baseNumber: true, revision: true, accountId: true, company: true, totalPaise: true, createdAt: true, account: { select: { name: true } } } });
+  const billed = new Map([...(await invoicesForQuotes(viewer, allQuotes)).entries()].map(([qid, inv]) => [inv.id, allQuotes.find((q) => q.id === qid)!]));
   const overdue = invoices.filter((i) => i.status === "SENT" && i.dueDate && i.dueDate < new Date());
   return (
     <>
@@ -56,11 +60,12 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
       {invoices.length === 0 ? (
         <Empty>No invoices yet. Make one from a quote above, or start a new one.</Empty>
       ) : (
-        <Table head={["Invoice", "Billed to", "Date", "Due", "Total", "Status"]}>
+        <Table head={["Invoice", "Billed to", "Quote", "Date", "Due", "Total", "Status"]}>
           {invoices.map((i) => (
             <tr key={i.id}>
               <td><Link href={`/admin/invoices/${i.id}`} className="text-bone hover:underline">{i.number}</Link></td>
               <td>{i.billToName}{i.billToGstin && <span className="block text-[0.75rem] text-faint">{i.billToGstin}</span>}</td>
+              <td>{billed.get(i.id) ? <Link href={`/admin/quotes/${billed.get(i.id)!.id}`} className="crm-link">{docRef(billed.get(i.id)!)}</Link> : <span className="text-faint">No quote</span>}</td>
               <td>{date(i.issueDate)}</td>
               <td className={i.status === "SENT" && i.dueDate && i.dueDate < new Date() ? "font-semibold text-[#dc2626]" : ""}>{date(i.dueDate)}</td>
               <td className="tabular-nums">{money(i.totalPaise)}</td>

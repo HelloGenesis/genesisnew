@@ -15,6 +15,7 @@ import { stateFromGstin } from "./gst-states";
 export { stateFromGstin };
 import { appUrl, queueEmail, queueStaffEmail } from "./notify";
 import { notifyProjectTeam } from "./project-team";
+import { syncQuoteFromInvoice } from "./quote-invoice";
 
 /**
  * GST TAX INVOICES (Genesis, 12 Oct 2026: "add a create an invoice").
@@ -223,6 +224,7 @@ export async function markInvoicePaid(id: string, razorpayPaymentId?: string | n
   const claimed = await prisma.invoice.updateMany({ where: { id, status: { not: "PAID" } }, data: { status: "PAID", paidAt: new Date() } });
   if (claimed.count === 0) return false;
   const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+  await syncQuoteFromInvoice(id);
   if (razorpayPaymentId) {
     await prisma.payment.upsert({
       where: { razorpayId: razorpayPaymentId },
