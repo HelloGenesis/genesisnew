@@ -321,11 +321,12 @@ export const driveFolderUrl = (id: string) => `https://drive.google.com/drive/fo
  * A document's PDF in Drive, replaced when it changes: the new file goes up,
  * then the old one goes to Drive's bin. `key` names the document ("invoice:<id>").
  */
-export async function uploadReplacing(key: string, input: { name: string; bytes: Buffer; parentId: string }) {
+export async function uploadReplacing(key: string, input: { name: string; bytes: Buffer; parentId: string }, opts: { keepOld?: boolean } = {}) {
   const before = await archivedPdf(key);
   const id = await uploadSmall({ ...input, mimeType: "application/pdf" });
   await setSetting(`drive:pdf:${key}`, JSON.stringify({ id, folder: input.parentId, at: new Date().toISOString() }));
-  if (before && before.id !== id) await trashFile(before.id).catch(() => undefined);
+  /* An invoice keeps every version (Genesis, 9 Dec 2026): nothing goes to the bin. */
+  if (!opts.keepOld && before && before.id !== id) await trashFile(before.id).catch(() => undefined);
   return id;
 }
 

@@ -2,7 +2,6 @@ import { Check } from "lucide-react";
 
 import { BENTO_WIDE } from "@/lib/bento";
 import { CRM_PLAN_PRICES } from "@/lib/crm-plans";
-import { CrmPricing } from "./crm-pricing";
 import { CrmTour } from "./crm-tour";
 import { GlassButton } from "./glass-button";
 import { Reveal } from "./reveal";
@@ -55,13 +54,10 @@ export function CrmHomeSection() {
                   </li>
                 ))}
               </ul>
-              {/* Two equal buttons side by side on a phone; their own width from sm. */}
-              <div className="mt-6 grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+              {/* One button: the CRM page (its plans are there). */}
+              <div className="mt-6 flex flex-wrap gap-3">
                 <GlassButton href="/resellers" variant="brand" size="lg" arrow className="w-full justify-center gap-2 px-3 text-small sm:w-auto sm:gap-3 sm:px-7 sm:text-body">
                   Checkout CRM
-                </GlassButton>
-                <GlassButton href="#crm-plans" variant="glass" size="lg" arrow className="w-full justify-center gap-2 px-3 text-small sm:w-auto sm:gap-3 sm:px-7 sm:text-body">
-                  See pricing
                 </GlassButton>
               </div>
             </div>
@@ -69,15 +65,6 @@ export function CrmHomeSection() {
         </Reveal>
         <div className="mt-10">
           <CrmTour />
-        </div>
-        <div id="crm-plans" className="mt-12 scroll-mt-28">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-lead text-bone">Plans</h3>
-            <a href="/resellers#pricing" className="text-small text-ash underline-offset-4 hover:text-bone hover:underline">Compare everything in each plan</a>
-          </div>
-          <div className="mt-4">
-            <CrmPricing compact />
-          </div>
         </div>
         </div>
       </div>

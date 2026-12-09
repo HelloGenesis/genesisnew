@@ -14,7 +14,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ file
   const prisma = getPrisma();
   const file = await prisma.invoiceFile.findUnique({ where: { id: fileId }, include: { invoice: { select: { id: true, token: true, status: true } } } });
   if (!file || file.kind === "LINK") return new NextResponse("Not found", { status: 404 });
-  let allowed = Boolean(token && token === file.invoice.token && file.invoice.status !== "DRAFT");
+  /* A kept version is Genesis's record, not the client's: staff only. */
+  let allowed = Boolean(file.kind !== "VERSION" && token && token === file.invoice.token && file.invoice.status !== "DRAFT");
   if (!allowed) {
     const viewer = await getViewer();
     allowed = staffAccess(viewer) === "granted" && Boolean(await prisma.invoice.findFirst({ where: { id: file.invoice.id, ...invoiceAccess(viewer!) }, select: { id: true } }));

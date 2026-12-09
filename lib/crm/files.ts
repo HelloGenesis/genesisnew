@@ -56,6 +56,9 @@ const VISIBLE: Record<FileRole, FileAudience[]> = {
  * an agency's ADMINs, and Genesis's owners.
  */
 export const visibleTo = (role: FileRole, admin = false) => (role === "staff" && admin ? (["ADMINS", ...VISIBLE.staff] as FileAudience[]) : VISIBLE[role]);
+/** Genesis's own owners: the only ones who see invoices' versions and signed copies in Assets (Genesis, 9 Dec 2026). */
+export const invoiceFilesAdmin = (viewer: Viewer | null) => Boolean(viewer && viewer.roles.includes("OWNER") && !viewer.workspaceId && staffAccess(viewer) === "granted");
+
 export const fileAdmin = (viewer: Viewer | null) => Boolean(viewer && (viewer.roles.includes("OWNER") || viewer.workspaceRole === "ADMIN"));
 
 /** How this person relates to a project: Genesis staff, its client (or the client's agency), a vendor on it — or nothing. */

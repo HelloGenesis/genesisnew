@@ -88,7 +88,8 @@ export default async function InvoiceDocument({ params, searchParams }: { params
   const taxable = inv.subtotalPaise - inv.discountPaise;
   const totalTax = inv.cgstPaise + inv.sgstPaise + inv.igstPaise;
   const rate = inv.igst ? "18.00%" : "18.00%";
-  const signed = inv.files.find((f) => f.kind === "SIGNED");
+  /* The latest signed copy (every one is kept in the CRM). */
+  const signed = inv.files.filter((f) => f.kind === "SIGNED").sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   const supporting = inv.files.filter((f) => f.kind === "SUPPORTING");
   const link = inv.files.find((f) => f.kind === "LINK");
   const showInvoice = doc !== "supporting";
