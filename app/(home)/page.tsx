@@ -9,7 +9,6 @@ import { ClientLogos } from "./components/client-logos";
 import { InfluencerMarketing } from "./components/influencer-marketing";
 import { Portfolio } from "./components/portfolio";
 import { Services } from "./components/services";
-import { HomeIntro } from "./components/home-intro";
 import { Studios } from "./components/studios";
 import { JumpBar, type JumpLink } from "./components/offer/page-aids";
 import { CrmHomeSection } from "@/components/genesis/crm-home-section";
@@ -18,7 +17,6 @@ import { servicePages } from "@/lib/services";
 
 /* The homepage's sections, in the order they come. */
 const HOME_SECTIONS: JumpLink[] = [
-  { id: "what-we-do", label: "What we do" },
   { id: "case-studies", label: "Case studies" },
   { id: "clients", label: "Clients" },
   { id: "influence", label: "Influence" },
@@ -114,8 +112,7 @@ export default function HomePage() {
       {/* 01 — the Brain. Four verticals, one system, and the way in. */}
       <Services />
 
-      {/* What Genesis does, in the words people search for, with one clear next step (SEO review, 24 Nov 2026). */}
-      <HomeIntro />
+      {/* The "What we do" section is off the homepage (Genesis, 9 Dec 2026: "remove this"); see components/home-intro. */}
 
       {/*
         02 — WORK THAT MOVED A NUMBER, DIRECTLY UNDER THE ORB.
@@ -150,7 +147,7 @@ export default function HomePage() {
       <AiContent />
       <Studios />
       <BrandingDesign />
-      {/* Genesis Media CRM, the product, in a bento with its plans, above Work (Genesis, 14 Oct 2026). */}
+      {/* Genesis Media CRM, the product, above Work (Genesis, 14 Oct 2026); its plans are off the homepage (9 Dec 2026). */}
       <CrmHomeSection />
 
       {/* The portfolio above the pricing (Genesis, 4 Oct 2026: "case studies will go above membership"). */}
