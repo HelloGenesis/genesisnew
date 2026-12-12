@@ -129,15 +129,16 @@ export default async function QuoteDocument({ params, searchParams }: { params: 
         /*
          * NO BLANK FIRST PAGE, NO BROWSER STAMPS (Genesis, 12 Dec 2026: quote
          * #0000091 printed the header alone on page 1). A price line with a
-         * long scope was kept whole, so it jumped to page 2; long lines now run
-         * on from page to page, short ones still stay whole. A zero page margin
-         * (as on invoices) stops the browser printing its date, title and URL;
-         * the space comes from padding repeated on every page instead.
+         * long scope was kept whole, so it jumped to page 2; price lines now
+         * run on from page to page (each point kept whole). A zero page margin
+         * (as on invoices) stops the browser printing its date, title and URL.
+         * No box-decoration-break here: with the zoom it pushed the line to
+         * page 2 again (tested in Chrome, 12 Dec 2026).
          */
         @page { size: A4; margin: 0; }
         body { margin: 0 !important; }
-        .quote-doc { padding: 10mm 0 !important; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-        .quote-doc tr.line-long { break-inside: auto !important; }
+        .quote-doc { padding: 10mm 0 !important; }
+        .quote-doc tr.line { break-inside: auto !important; }
         .quote-doc li { break-inside: avoid; }
         html, body { background: #fff !important; }
         * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -301,7 +302,7 @@ export default async function QuoteDocument({ params, searchParams }: { params: 
           </thead>
           <tbody className="divide-y divide-[#e2e8f0]">
             {q.lines.map((l) => (
-              <tr key={l.id} className={`${(l.details ?? "").split("\n").filter(Boolean).length + (l.note ?? "").split("\n").length > 12 ? "line-long" : "break-inside-avoid"} align-top`}>
+              <tr key={l.id} className="line align-top">
                 <td className="px-8 py-6 sm:px-12">
                   <p className="font-medium">{l.title}</p>
                   {l.subtitle && <p className="text-[#64748b]">{l.subtitle}</p>}
