@@ -4,6 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { startTransition, useActionState, useMemo, useState } from "react";
 
 import { saveInvoice } from "@/app/(crm)/admin/actions/invoices";
+import { brandKey } from "@/lib/crm/brand-name";
 import { stateFromGstin } from "@/lib/crm/gst-states";
 
 export type InvoiceDraft = {
@@ -41,7 +42,14 @@ const inr = (r: number) => `₹${r.toLocaleString("en-IN", { minimumFractionDigi
 type Known = { brands: { name: string; email: string | null; gstin: string | null; pan: string | null; address: string | null; place: string; contact: string | null; phone: string | null }[]; contacts: { name: string; phone: string | null; email: string | null; brand: string | null }[] };
 
 export function InvoiceBuilder({ initial, states, accounts, known = { brands: [], contacts: [] } }: { initial: InvoiceDraft; states: string[]; accounts: { id: string; name: string; legalName: string | null; email: string | null; gstin: string | null; address: string | null; state: string | null }[]; known?: Known }) {
-  const [v, setV] = useState<InvoiceDraft>(initial);
+  /*
+   * FILLED IN WHEN THE FORM OPENS TOO (Genesis, 10 Dec 2026: "not filling up
+   * details on its own"): it used to fill only while the name was being typed,
+   * so an invoice made from a quote opened with the GSTIN and address blank.
+   * Empty fields now take the client's record, then the brand's past invoices.
+   */
+  const [opened] = useState(() => fillEmpty(initial, accounts, known));
+  const [v, setV] = useState<InvoiceDraft>(opened.draft);
   const [state, action, pending] = useActionState(saveInvoice, null);
   const set = <K extends keyof InvoiceDraft>(k: K, value: InvoiceDraft[K]) => setV((x) => ({ ...x, [k]: value }));
   /*
@@ -50,10 +58,9 @@ export function InvoiceBuilder({ initial, states, accounts, known = { brands: []
    * fields from it; a known contact fills their phone and email. Nothing
    * already typed is overwritten.
    */
-  const [filled, setFilled] = useState<string | null>(null);
-  const empty = (s: string | null | undefined) => !s || !s.trim();
+  const [filled, setFilled] = useState<string | null>(opened.note);
   const typeBrand = (name: string) => {
-    const b = known.brands.find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
+    const b = findBrand(known, name);
     setV((x) => {
       const next = { ...x, billToName: name };
       if (!b) return next;
@@ -130,8 +137,8 @@ export function InvoiceBuilder({ initial, states, accounts, known = { brands: []
             <datalist id="known-contacts">{known.contacts.map((c) => <option key={c.name} value={c.name}>{c.brand ?? ""}</option>)}</datalist></label>
           <label><span className="crm-label">POC phone</span><input type="tel" value={v.billToPhone ?? ""} onChange={(e) => set("billToPhone", e.target.value)} className="crm-input" placeholder="+91" /></label>
           <label><span className="crm-label">Email</span><input type="email" value={v.billToEmail ?? ""} onChange={(e) => set("billToEmail", e.target.value)} className="crm-input" /></label>
-          <label><span className="crm-label">GSTIN</span><input value={v.billToGstin ?? ""} onChange={(e) => set("billToGstin", e.target.value.toUpperCase())} className="crm-input uppercase" placeholder="27ABCDE1234F1Z5" /></label>
-          <label><span className="crm-label">PAN</span><input value={v.billToPan ?? ""} maxLength={10} onChange={(e) => set("billToPan", e.target.value.toUpperCase().replace(/\s/g, ""))} className="crm-input uppercase" placeholder="From the GSTIN when blank" /></label>
+          <label><span className="crm-label">GSTIN</span><input value={v.billToGstin ?? ""} onChange={(e) => set("billToGstin", e.target.value.toUpperCase())} className="crm-input uppercase" placeholder="Not added yet" /></label>
+          <label><span className="crm-label">PAN</span><input value={v.billToPan ?? ""} maxLength={10} onChange={(e) => set("billToPan", e.target.value.toUpperCase().replace(/\s/g, ""))} className="crm-input uppercase" placeholder={panFromGstin(v.billToGstin) ? `${panFromGstin(v.billToGstin)} (from the GSTIN)` : "From the GSTIN when blank"} /></label>
           <label className="lg:col-span-2"><span className="crm-label">Billing address</span><input value={v.billToAddress ?? ""} onChange={(e) => set("billToAddress", e.target.value)} className="crm-input" /></label>
           <label><span className="crm-label">Place of supply</span>
             <select value={gstState ?? v.placeOfSupply} disabled={Boolean(gstState)} title={gstState ? "Set by the GSTIN's first two digits" : undefined} onChange={(e) => set("placeOfSupply", e.target.value)} className="crm-input disabled:opacity-80">{states.map((s) => <option key={s} value={s}>{s}</option>)}</select>
@@ -145,7 +152,7 @@ export function InvoiceBuilder({ initial, states, accounts, known = { brands: []
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label><span className="crm-label">Quotation no.</span><input value={v.quotationRef ?? ""} onChange={(e) => set("quotationRef", e.target.value)} className="crm-input" placeholder="E-Mail, or #0000041" /></label>
           <label><span className="crm-label">Quotation date</span><input type="date" value={v.quotationDate ?? ""} onChange={(e) => set("quotationDate", e.target.value)} className="crm-input" /></label>
-          <label><span className="crm-label">PO no.</span><input value={v.poNumber ?? ""} onChange={(e) => set("poNumber", e.target.value)} className="crm-input" placeholder="E-Mail" /></label>
+          <label><span className="crm-label">PO no.</span><input value={v.poNumber ?? ""} onChange={(e) => set("poNumber", e.target.value)} className="crm-input" placeholder="Client's PO no., or E-Mail" /></label>
           <label><span className="crm-label">PO date</span><input type="date" value={v.poDate ?? ""} onChange={(e) => set("poDate", e.target.value)} className="crm-input" /></label>
           <label><span className="crm-label">Date of execution</span><input type="date" value={v.executionDate ?? ""} onChange={(e) => set("executionDate", e.target.value)} className="crm-input" /></label>
           <label><span className="crm-label">Payment term (days)</span><input type="number" min={0} value={v.paymentTermDays ?? 15} onChange={(e) => set("paymentTermDays", Number(e.target.value) || 0)} className="crm-input" /></label>
@@ -205,4 +212,39 @@ export function InvoiceBuilder({ initial, states, accounts, known = { brands: []
       </div>
     </form>
   );
+}
+
+const empty = (s: string | null | undefined) => !s || !s.trim();
+
+function findBrand(known: Known, name: string) {
+  const key = brandKey(name);
+  return key ? known.brands.find((x) => brandKey(x.name) === key) : undefined;
+}
+
+/** The PAN inside a GSTIN (characters 3 to 12), as saving uses when the PAN is left blank. */
+function panFromGstin(gstin: string | null | undefined) {
+  const g = (gstin ?? "").trim().toUpperCase();
+  return /^\d{2}[A-Z]{5}\d{4}[A-Z]/.test(g) ? g.slice(2, 12) : null;
+}
+
+/** Fill only the empty bill-to fields: from the linked client, else a client or past invoice with the same name. */
+function fillEmpty(d: InvoiceDraft, accounts: { id: string; name: string; legalName: string | null; email: string | null; gstin: string | null; address: string | null; state: string | null }[], known: Known): { draft: InvoiceDraft; note: string | null } {
+  const key = brandKey(d.billToName);
+  const a = accounts.find((x) => x.id === d.accountId) ?? (key ? accounts.find((x) => brandKey(x.legalName ?? x.name) === key || brandKey(x.name) === key) : undefined);
+  const b = findBrand(known, d.billToName);
+  const pick = (cur: string | null | undefined, ...more: (string | null | undefined)[]) => (empty(cur) ? more.find((m) => !empty(m)) ?? cur : cur);
+  const next: InvoiceDraft = {
+    ...d,
+    accountId: d.accountId ?? a?.id ?? null,
+    billToEmail: pick(d.billToEmail, a?.email, b?.email),
+    billToGstin: pick(d.billToGstin, a?.gstin, b?.gstin),
+    billToPan: pick(d.billToPan, b?.pan),
+    billToAddress: pick(d.billToAddress, a?.address, b?.address),
+    billToContact: pick(d.billToContact, b?.contact),
+    billToPhone: pick(d.billToPhone, b?.phone),
+  };
+  if (empty(d.billToGstin) && !empty(next.billToGstin)) next.placeOfSupply = stateFromGstin(next.billToGstin) ?? a?.state ?? b?.place ?? d.placeOfSupply;
+  const got = (["billToGstin", "billToAddress", "billToEmail", "billToPan", "billToContact", "billToPhone"] as const).filter((k) => empty(d[k]) && !empty(next[k]));
+  const names: Record<(typeof got)[number], string> = { billToGstin: "GSTIN", billToAddress: "address", billToEmail: "email", billToPan: "PAN", billToContact: "contact", billToPhone: "phone" };
+  return { draft: next, note: got.length ? `Filled the ${got.map((k) => names[k]).join(", ")} from ${a ? "the client's record" : "past invoices"}.` : null };
 }

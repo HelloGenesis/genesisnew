@@ -2,6 +2,7 @@
 
 import { ArrowDown, ArrowUp, ChevronDown, Redo2, Undo2, Columns3, ExternalLink, FileSpreadsheet, Maximize2, Minimize2, Plus, Sheet, Trash2, Upload, X } from "lucide-react";
 import { MultiValue } from "@/components/crm/multi-value";
+import { brandKey } from "@/lib/crm/brand-name";
 import { CURRENCIES, moneyIn } from "@/lib/crm/catalog";
 import { autoTier, TIERS, tidyEmails, tidyPhones } from "@/lib/crm/creator-contacts";
 import { type SetStateAction, useActionState, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -73,6 +74,45 @@ type PoolCreator = { id: string; name: string; handle: string; platform: string;
 type Terms = { key: string; label: string; notes: string; terms: string[] };
 type Client = { key: string; kind: "client" | "agency" | "lead"; accountId: string | null; leadId: string | null; company: string; contactName: string; email: string; phone: string | null };
 
+/*
+ * ONE ROW PER COMPANY, THEN ITS PEOPLE (Genesis, 12 Dec 2026: "an option for
+ * company only … the company details automatically get added from previous
+ * data, then an option to add a new POC/employee"). The picker used to list
+ * every contact as its own row, so a brand showed up five times. Companies
+ * are grouped however their name is written (lib/crm/brand-name).
+ */
+type Company = { key: string; name: string; kind: Client["kind"]; accountId: string | null; leadId: string | null; people: Client[] };
+function groupCompanies(clients: Client[]): Company[] {
+  const by = new Map<string, Company>();
+  for (const c of clients) {
+    const key = brandKey(c.company);
+    if (!key) continue;
+    const had = by.get(key);
+    if (!had) { by.set(key, { key, name: c.company.trim(), kind: c.kind, accountId: c.accountId, leadId: c.leadId, people: [c] }); continue; }
+    had.people.push(c);
+    /* A client record outranks a lead: its name and link win. */
+    if (!had.accountId && c.accountId) { had.accountId = c.accountId; had.name = c.company.trim(); }
+    if (had.kind === "lead" && c.kind !== "lead") had.kind = c.kind;
+    had.leadId ??= c.leadId;
+  }
+  return [...by.values()];
+}
+/** The distinct people at a company: by email, else by name; ones with no name and no email dropped. */
+function peopleOf(company: Company | undefined): Client[] {
+  if (!company) return [];
+  const seen = new Map<string, Client>();
+  for (const p of company.people) {
+    const name = p.contactName.trim();
+    if (!name && !p.email) continue;
+    if (name && name.toLowerCase() === company.name.toLowerCase() && !p.email) continue;
+    const k = (p.email || name).toLowerCase();
+    const had = seen.get(k);
+    if (!had) seen.set(k, p);
+    else seen.set(k, { ...had, contactName: had.contactName || p.contactName, phone: had.phone || p.phone });
+  }
+  return [...seen.values()];
+}
+
 const DIVISIONS: [string, string][] = [["AI_LAB", "AI Lab"], ["STUDIOS", "Studios"], ["BRAND_DESIGN", "Brand & Design"], ["INFLUENCE", "Influence"]];
 const compact = (n: number) => new Intl.NumberFormat("en-IN", { notation: "compact" }).format(n);
 const PLATFORMS = ["Instagram", "YouTube", "LinkedIn", "Facebook", "X", "Snapchat", "Moj / Josh", "Website", "OTT / TV", "Events"];
@@ -104,7 +144,7 @@ function fromLink(url: string): BuilderCreator | null {
  * contact, email and phone, links the quote to that client or lead, and
  * names the quote if it has no title yet. Any new name can still be typed.
  */
-function ClientPicker({ value, clients, onType, onPick }: { value: string; clients: Client[]; onType: (v: string) => void; onPick: (c: Client) => void }) {
+function ClientPicker({ value, companies, onType, onPick }: { value: string; companies: Company[]; onType: (v: string) => void; onPick: (c: Company) => void }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -116,9 +156,9 @@ function ClientPicker({ value, clients, onType, onPick }: { value: string; clien
   }, [open]);
   const shown = useMemo(() => {
     const s = value.trim().toLowerCase();
-    const list = s ? clients.filter((c) => `${c.company} ${c.contactName} ${c.email}`.toLowerCase().includes(s)) : clients;
+    const list = s ? companies.filter((c) => `${c.name} ${c.people.map((p) => `${p.contactName} ${p.email}`).join(" ")}`.toLowerCase().includes(s)) : companies;
     return list.slice(0, 40);
-  }, [clients, value]);
+  }, [companies, value]);
   return (
     <div ref={box} className="relative">
       <input
@@ -129,7 +169,7 @@ function ClientPicker({ value, clients, onType, onPick }: { value: string; clien
         }}
         onFocus={() => setOpen(true)}
         className="crm-input"
-        placeholder="Pick a client or type a new one"
+        placeholder="Pick a company or type a new one"
         role="combobox"
         aria-expanded={open}
         aria-controls={listId}
@@ -137,24 +177,27 @@ function ClientPicker({ value, clients, onType, onPick }: { value: string; clien
       />
       {open && shown.length > 0 && (
         <ul className="absolute left-0 right-0 z-30 mt-1 max-h-80 overflow-y-auto rounded-xl border border-[var(--glass-border)] bg-[var(--surface-float)] p-1 shadow-[var(--shadow-float)]" data-lenis-prevent role="listbox" id={listId}>
-          {shown.map((c) => (
-            <li key={c.key}>
-              <button
-                type="button"
-                onClick={() => {
-                  onPick(c);
-                  setOpen(false);
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--hover-wash)]"
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-[0.875rem] text-bone">{c.company}</span>
-                  <span className="block truncate text-[0.75rem] text-ash">{[c.contactName !== c.company ? c.contactName : "", c.email].filter(Boolean).join(" · ") || "No contact yet"}</span>
-                </span>
-                <span className="shrink-0 rounded-full border border-[var(--glass-border)] px-2 py-0.5 text-[0.6875rem] text-ash">{c.kind === "lead" ? "Lead" : c.kind === "agency" ? "Agency" : "Client"}</span>
-              </button>
-            </li>
-          ))}
+          {shown.map((c) => {
+            const n = peopleOf(c).length;
+            return (
+              <li key={c.key}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPick(c);
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--hover-wash)]"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-[0.875rem] text-bone">{c.name}</span>
+                    <span className="block truncate text-[0.75rem] text-ash">{n ? `${n} ${n === 1 ? "person" : "people"}` : "No contact yet"}</span>
+                  </span>
+                  <span className="shrink-0 rounded-full border border-[var(--glass-border)] px-2 py-0.5 text-[0.6875rem] text-ash">{c.kind === "lead" ? "Lead" : c.kind === "agency" ? "Agency" : "Client"}</span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -210,6 +253,10 @@ export function QuoteBuilder({ initial, catalog, terms, pool, clients = [], shee
     return () => window.removeEventListener("keydown", key);
   }, [undo, redo]);
   const [ccText, setCcText] = useState(() => (initial.ccEmails ?? []).join(", "));
+  const companies = useMemo(() => groupCompanies(clients), [clients]);
+  const company = companies.find((c) => c.key === brandKey(q.company));
+  const people = peopleOf(company);
+  const contactRef = useRef<HTMLInputElement>(null);
   const [pick, setPick] = useState("");
   const [search, setSearch] = useState("");
   const [link, setLink] = useState("");
@@ -540,17 +587,25 @@ export function QuoteBuilder({ initial, catalog, terms, pool, clients = [], shee
     if (t) setQ((x) => ({ ...x, notes: t.notes, terms: t.terms.join("\n") }));
   }
 
-  function pickClient(c: Client) {
+  /* The company and its link; its only person, if it has just one. With more, the POC is picked below (or a new one added). */
+  function pickCompany(c: Company) {
+    const people = peopleOf(c);
+    const only = people.length === 1 ? people[0] : null;
+    const sameCompany = brandKey(q.company) === c.key;
     setQ((x) => ({
       ...x,
-      company: c.company,
-      contactName: c.contactName || x.contactName,
-      contactEmail: c.email || x.contactEmail,
-      contactPhone: c.phone || x.contactPhone,
-      accountId: c.accountId ?? x.accountId ?? null,
-      leadId: c.leadId ?? x.leadId ?? null,
-      title: x.title.trim() ? x.title : `${c.company} — ${x.kind === "INFLUENCER_PLAN" ? "Influencer plan" : "Proposal"}`,
+      company: c.name,
+      contactName: only ? only.contactName : sameCompany ? x.contactName : "",
+      contactEmail: only ? only.email : sameCompany ? x.contactEmail : "",
+      contactPhone: only ? only.phone : sameCompany ? x.contactPhone : null,
+      accountId: c.accountId,
+      leadId: only?.leadId ?? c.leadId,
+      title: x.title.trim() ? x.title : `${c.name} — ${x.kind === "INFLUENCER_PLAN" ? "Influencer plan" : "Proposal"}`,
     }));
+  }
+  function pickPerson(p: Client | null) {
+    setQ((x) => ({ ...x, contactName: p?.contactName ?? "", contactEmail: p?.email ?? "", contactPhone: p?.phone ?? null, leadId: p?.leadId ?? x.leadId ?? null }));
+    if (!p) requestAnimationFrame(() => contactRef.current?.focus());
   }
 
   /* Excel, internal or external, from the plan as it is on screen (no need to save first). */
@@ -659,7 +714,7 @@ export function QuoteBuilder({ initial, catalog, terms, pool, clients = [], shee
           })}
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1.6fr_1fr_1fr]">
-          <label><span className="crm-label">Client / brand</span><ClientPicker value={q.company ?? ""} clients={clients} onType={(v) => setQ((x) => ({ ...x, company: v }))} onPick={pickClient} /></label>
+          <label><span className="crm-label">Client / brand</span><ClientPicker value={q.company ?? ""} companies={companies} onType={(v) => setQ((x) => ({ ...x, company: v }))} onPick={pickCompany} /></label>
           <label><span className="crm-label">Title (as on the quote)</span><input value={q.title} onChange={(e) => set("title", e.target.value)} className="crm-input" placeholder="Fills in when you pick the client" /></label>
           <label><span className="crm-label">Division</span>
             <select value={q.division ?? ""} onChange={(e) => set("division", e.target.value || null)} className="crm-input"><option value="">—</option>{DIVISIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
@@ -670,7 +725,20 @@ export function QuoteBuilder({ initial, catalog, terms, pool, clients = [], shee
           <p className="crm-notice">The client&apos;s contact details are private to whoever made this {q.kind === "INFLUENCER_PLAN" ? "plan" : "quote"} and the lead&apos;s owner. You can still edit and send it.</p>
         ) : (
         <div className="grid gap-3 sm:grid-cols-3">
-          <label><span className="crm-label">Contact name</span><input value={q.contactName} onChange={(e) => set("contactName", e.target.value)} className="crm-input" /></label>
+          {(company || (q.company ?? "").trim()) && (
+            <div className="flex flex-wrap items-center gap-2 sm:col-span-3 text-[0.8125rem] text-ash">
+              <span>POC at {company?.name ?? q.company}:</span>
+              {people.map((p) => {
+                const on = (p.email && p.email.toLowerCase() === q.contactEmail.trim().toLowerCase()) || (!p.email && p.contactName.trim().toLowerCase() === q.contactName.trim().toLowerCase());
+                return (
+                  <button key={p.email || p.contactName} type="button" aria-pressed={Boolean(on)} title={p.email || undefined} onClick={() => pickPerson(p)} className={`crm-btn crm-btn-sm ${on ? "crm-btn-primary" : "crm-btn-secondary"}`}>{on ? "✓ " : ""}{p.contactName || p.email}</button>
+                );
+              })}
+              <button type="button" onClick={() => pickPerson(null)} className="crm-btn crm-btn-secondary crm-btn-sm"><Plus className="size-3.5" aria-hidden /> New POC</button>
+              {people.length > 1 && !q.contactName.trim() && !q.contactEmail.trim() && <span className="text-[#d97706]">Pick who it&apos;s for, or add a new POC.</span>}
+            </div>
+          )}
+          <label><span className="crm-label">Contact name</span><input ref={contactRef} value={q.contactName} onChange={(e) => set("contactName", e.target.value)} className="crm-input" placeholder={company ? "A new POC: type their name" : undefined} /></label>
           <label><span className="crm-label">Email</span><input type="email" value={q.contactEmail} onChange={(e) => set("contactEmail", e.target.value)} className="crm-input" placeholder="Needed only to send" /></label>
           <label><span className="crm-label">Phone</span><input value={q.contactPhone ?? ""} onChange={(e) => set("contactPhone", e.target.value)} className="crm-input" /></label>
           {/* MORE PEOPLE ON IT (Genesis, 17 Nov 2026: "add multiple people … for emailing them add multiple cc"): copied on every email of this quote. */}
@@ -678,8 +746,7 @@ export function QuoteBuilder({ initial, catalog, terms, pool, clients = [], shee
             <input value={ccText} onChange={(e) => { setCcText(e.target.value); setQ((x) => ({ ...x, ccEmails: e.target.value.split(/[\s,;]+/).filter(Boolean) })); }} className="crm-input" placeholder="name@brand.com, other@brand.com" />
           </label>
           {(() => {
-            const brand = (q.company ?? "").trim().toLowerCase();
-            const more = brand ? [...new Map(clients.filter((c) => c.company.trim().toLowerCase() === brand && c.email && c.email.toLowerCase() !== q.contactEmail.toLowerCase() && !(q.ccEmails ?? []).map((e) => e.toLowerCase()).includes(c.email.toLowerCase())).map((c) => [c.email.toLowerCase(), c])).values()] : [];
+            const more = people.filter((c) => c.email && c.email.toLowerCase() !== q.contactEmail.toLowerCase() && !(q.ccEmails ?? []).map((e) => e.toLowerCase()).includes(c.email.toLowerCase()));
             return more.length ? (
               <div className="flex flex-wrap items-center gap-2 sm:col-span-3 text-[0.8125rem] text-ash">
                 <span>Also at {q.company}:</span>
