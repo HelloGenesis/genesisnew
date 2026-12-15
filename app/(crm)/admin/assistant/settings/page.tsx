@@ -7,7 +7,7 @@ import { aiPrefs } from "@/lib/crm/ai-prefs";
 import { builtInConnectors, addedConnectors } from "@/lib/crm/ai-connectors";
 import { dollars } from "@/lib/crm/ai-usage";
 import { todayIst } from "@/lib/crm/catalog";
-import { connectorKeys } from "@/lib/crm/mcp-keys";
+import { connectorPanel } from "@/lib/crm/mcp-keys";
 import { usesAi } from "@/lib/crm/scope";
 import { requireStaff } from "@/lib/crm/session";
 import { getPrisma } from "@/lib/db";
@@ -27,10 +27,9 @@ export default async function AiSettingsPage() {
   const viewer = await requireStaff();
   if (!usesAi(viewer)) return <p className="crm-notice">Nova Copilot is open to the owners only.</p>;
   const monthStart = new Date(`${todayIst().slice(0, 7)}-01T00:00:00+05:30`);
-  const [prefs, links, builtIns, added, used] = await Promise.all([
+  const [prefs, builtIns, added, used] = await Promise.all([
     aiPrefs(viewer.id),
-    connectorKeys(viewer.id),
-    builtInConnectors(viewer),
+        builtInConnectors(viewer),
     addedConnectors(viewer.ws ?? null),
     getPrisma().aiUsage.aggregate({ where: { userId: viewer.id, createdAt: { gte: monthStart } }, _sum: { costMicros: true } }),
   ]);
@@ -55,7 +54,7 @@ export default async function AiSettingsPage() {
 
       {/* The same Nova Copilot, from ChatGPT or Claude (app/api/mcp). */}
       <Card title="Nova Copilot on other platforms" action={<span className="text-[0.8125rem] text-ash">ChatGPT · Claude</span>}>
-        <ConnectorCard links={links} />
+        <ConnectorCard {...await connectorPanel(viewer.id)} />
       </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">

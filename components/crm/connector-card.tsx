@@ -3,16 +3,19 @@
 import { Copy } from "lucide-react";
 import { useState, useTransition } from "react";
 
-import { createConnectorLink, revokeConnectorLink } from "@/app/(crm)/admin/actions/connector";
+import { createConnectorLink, revokeConnectorLink, setConnectorUsers } from "@/app/(crm)/admin/actions/connector";
 
-type Link = { id: string; label: string; createdAt: string; lastUsedAt?: string };
+type Link = { id: string; label: string; createdAt: string; lastUsedAt?: string; who: string; mine: boolean; allowed: boolean };
+type Panel = { links: Link[]; owners: { id: string; name: string; email: string | null }[]; allowed: string[] | null; me: string };
 const when = (d?: string) => (d ? new Date(d).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "never");
 
 /**
  * CHATGPT / CLAUDE (Genesis, 27 Oct 2026): your own secret link for the CRM's
  * connector (app/api/mcp). Shown once; switch it off here any time.
  */
-export function ConnectorCard({ links }: { links: Link[] }) {
+export function ConnectorCard({ links, owners, allowed, me }: Panel) {
+  const on = (id: string) => allowed === null || allowed.includes(id);
+  const iMay = on(me);
   const [label, setLabel] = useState("ChatGPT");
   const [made, setMade] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -27,7 +30,7 @@ export function ConnectorCard({ links }: { links: Link[] }) {
           <span className="crm-label">Name it</span>
           <input value={label} onChange={(e) => setLabel(e.target.value)} className="crm-input w-48" placeholder="ChatGPT" />
         </label>
-        <button type="button" disabled={pending} onClick={() => start(async () => { const r = await createConnectorLink(label); setMade(r.url); setCopied(false); })} className="crm-btn crm-btn-primary crm-btn-sm">
+        <button type="button" disabled={pending || !iMay} title={iMay ? undefined : "Not turned on for your account (Who can use it, below)"} onClick={() => start(async () => { const r = await createConnectorLink(label); setMade(r.url); setCopied(false); })} className="crm-btn crm-btn-primary crm-btn-sm">
           Make my connector link
         </button>
       </div>
@@ -46,18 +49,39 @@ export function ConnectorCard({ links }: { links: Link[] }) {
         </div>
       )}
       {links.length > 0 && (
-        <ul className="divide-y divide-[var(--glass-border)] rounded-xl border border-[var(--glass-border)]">
-          {links.map((l) => (
-            <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-              <span><span className="text-bone">{l.label}</span> <span className="text-[0.8125rem] text-ash">· made {when(l.createdAt)} · last used {when(l.lastUsedAt)}</span></span>
-              <form action={revokeConnectorLink}>
-                <input type="hidden" name="id" value={l.id} />
-                <button className="text-[0.8125rem] text-ash hover:text-[#dc2626]">Switch off</button>
-              </form>
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-1.5">
+          <p className="crm-label">All links in the CRM</p>
+          <ul className="divide-y divide-[var(--glass-border)] rounded-xl border border-[var(--glass-border)]">
+            {links.map((l) => (
+              <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span>
+                  <span className="text-bone">{l.label}</span> <span className="text-[0.8125rem] text-ash">· {l.mine ? "yours" : l.who} · made {when(l.createdAt)} · last used {when(l.lastUsedAt)}</span>
+                  {!l.allowed && <span className="ml-2 rounded-full border border-[var(--glass-border)] px-2 py-0.5 text-[0.6875rem] text-ash">Not working: account not allowed</span>}
+                </span>
+                <form action={revokeConnectorLink}>
+                  <input type="hidden" name="id" value={l.id} />
+                  <button className="text-[0.8125rem] text-ash hover:text-[#dc2626]">Switch off</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+      {/* WHO CAN USE IT (Genesis, 15 Dec 2026): ticked owners only; others' links stop working. */}
+      <form action={setConnectorUsers} className="space-y-2 rounded-xl border border-[var(--glass-border)] p-3">
+        <p className="crm-label">Who can use it</p>
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          {owners.map((o) => (
+            <label key={o.id} className="flex items-center gap-2">
+              <input type="checkbox" name="user" value={o.id} defaultChecked={on(o.id)} />
+              <span className="text-bone">{o.name}{o.id === me ? " (you)" : ""}</span>
+              {o.email && <span className="text-[0.75rem] text-ash">{o.email}</span>}
+            </label>
+          ))}
+        </div>
+        <p className="text-[0.75rem] text-ash">{allowed === null ? "Right now every owner can." : `Right now: ${owners.filter((o) => on(o.id)).map((o) => (o.id === me ? "you" : o.name)).join(", ") || "nobody"}.`} Anyone unticked can&apos;t make a link, and their existing links stop working.</p>
+        <button className="crm-btn crm-btn-secondary crm-btn-sm">Save</button>
+      </form>
     </div>
   );
 }

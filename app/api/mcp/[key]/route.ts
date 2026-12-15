@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { userForConnectorKey } from "@/lib/crm/mcp-keys";
+import { mayUseConnector, userForConnectorKey } from "@/lib/crm/mcp-keys";
 import { CRM_INSTRUCTIONS as INSTRUCTIONS, TOOLS } from "@/lib/crm/mcp-tools";
 import { inWorkspace } from "@/lib/crm/request-workspace";
 import { usesAi } from "@/lib/crm/scope";
@@ -35,7 +35,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ key
   if (!isDatabaseConfigured()) return NextResponse.json(failure(null, -32603, "Not configured"), { status: 503 });
   const { key } = await params;
   const userId = await userForConnectorKey(key);
-  const viewer = userId ? await viewerForUser(userId) : null;
+  const viewer = userId && (await mayUseConnector(userId)) ? await viewerForUser(userId) : null;
   /* Nova Copilot is for the owners only (lib/crm/scope usesAi): anyone else's link stops working. */
   if (!viewer || staffAccess(viewer) === "forbidden" || staffAccess(viewer) === "signin" || !usesAi(viewer)) {
     return NextResponse.json(failure(null, -32001, "This connector link isn't valid any more. Make a new one in the CRM: Setup → Integrations → ChatGPT / Claude."), { status: 401 });
