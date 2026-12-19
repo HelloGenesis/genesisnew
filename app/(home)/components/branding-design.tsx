@@ -342,8 +342,7 @@ function WorkPanel() {
                 for what&rsquo;s next.
               </p>
               <ArrowCircle
-                href="/#contact"
-                quickContact="brand-design:strategic-design"
+                href="/brand-design/start-a-project"
                 label="Talk to us about brand strategy"
                 className="mt-2 size-10 self-end"
               />
@@ -448,8 +447,7 @@ function ClaimPanel() {
         </span>
       </h3>
       <ArrowCircle
-        href="/#contact"
-        quickContact="brand-design:build-a-brand"
+        href="/brand-design/start-a-project"
         label="Build a brand with Genesis"
         className="absolute right-6 bottom-6 size-12 sm:right-8 sm:bottom-8"
       />
@@ -480,8 +478,7 @@ function MakePanel() {
         </ul>
         <div className="mt-1 flex justify-end sm:mt-2">
           <ArrowCircle
-            href="/#contact"
-            quickContact="brand-design:what-we-make"
+            href="/brand-design/start-a-project"
             label="Start a brand project"
             className="size-9 sm:size-11"
           />
@@ -579,7 +576,7 @@ function ArrowCircle({
   className,
 }: {
   href: string;
-  quickContact: string;
+  quickContact?: string;
   label: string;
   className?: string;
 }) {

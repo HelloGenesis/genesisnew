@@ -108,11 +108,11 @@ export default function CaseStudiesPage() {
         </Reveal>
 
         <Reveal className="mt-24 flex flex-wrap items-center gap-3">
-          <GlassButton href="/#library" variant="glass" size="lg" arrow>
-            See the portfolio
+          <GlassButton href="/start-a-project" variant="brand" size="lg" arrow magnetic>
+            Start a Project
           </GlassButton>
-          <GlassButton href="/#contact" variant="brand" size="lg" arrow magnetic>
-            Contact us
+          <GlassButton href="/pricing" variant="glass" size="lg" arrow>
+            Explore Subscriptions
           </GlassButton>
         </Reveal>
 

@@ -5,6 +5,8 @@ import { z } from "zod";
 
 import { priceCart } from "@/lib/cart";
 import { recordCheckout } from "@/lib/crm/orders";
+import { releaseSeat, reserveSeat } from "@/lib/hire/capacity";
+import { PUBLIC_PRODUCT_IDS, subscriptionProductId, subscriptions } from "@/lib/hire/subscriptions";
 import { TERMS_VERSION } from "@/lib/legal-commerce";
 import { COUNTRIES, SHOOT_CITY, findCountry, validPostal } from "@/lib/regions";
 import { checkRateLimit, rateLimitKey } from "@/lib/rate-limit";
@@ -117,6 +119,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Check your details and try again." }, { status: 400 });
   }
 
+  /*
+    ONLY THE THREE SUBSCRIPTIONS ARE SOLD ONLINE (Genesis, 20 Dec 2026).
+    Everything else starts as a project brief; an old cart in someone's
+    browser is refused here, whatever it holds, and the page says why.
+  */
+  if (body.lines.some((line) => !PUBLIC_PRODUCT_IDS.has(line.id))) {
+    return NextResponse.json(
+      { error: "Only our three monthly subscriptions can be bought online now. For anything else, start a project and we'll quote.", code: "not-public" },
+      { status: 400 },
+    );
+  }
+
   const { customer } = body;
   const country = findCountry(customer.country);
   const order = priceCart(body.lines, { country: country.code });
@@ -181,8 +195,34 @@ export async function POST(request: Request) {
     return NextResponse.json({ mode: "whatsapp", url: whatsappLink(message) ?? "/#contact" });
   }
 
+  /* A PREVIEW BUILD NEVER TAKES A LIVE PAYMENT, whatever keys it inherited. */
+  if (process.env.VERCEL_ENV === "preview" && razorpayKeys()!.id.startsWith("rzp_live")) {
+    return NextResponse.json(
+      { error: "Payments are switched off on this preview build. Nothing has been charged.", code: "preview" },
+      { status: 403 },
+    );
+  }
+
   /* Razorpay: reference_id is ours, unique per attempt, at most 40 characters. */
   const reference = `GM-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`.toUpperCase();
+
+  /* A SEAT THIS MONTH, held atomically while the buyer pays (lib/hire/capacity). */
+  const seat = subscriptions.find((item) => order.payable.some((line) => line.id === subscriptionProductId(item.slug)));
+  if (seat) {
+    let free = false;
+    try {
+      free = await reserveSeat(seat.slug, reference);
+    } catch (error) {
+      console.error("[checkout] capacity check failed", error);
+      return NextResponse.json({ error: "Payment could not be started. Please try again in a moment." }, { status: 503 });
+    }
+    if (!free) {
+      return NextResponse.json(
+        { error: `${seat.name} is full for this month. Join the waitlist and we'll tell you when a place opens.`, code: "full", waitlist: seat.slug },
+        { status: 409 },
+      );
+    }
+  }
   const origin = new URL(request.url).origin;
   const clip = (value: string) => value.slice(0, 250);
   const contactPhone = `${customer.phoneDial}${customer.phone.replace(/[\s-]/g, "")}`;
@@ -328,6 +368,7 @@ export async function POST(request: Request) {
       "[checkout] Razorpay failed",
       error instanceof RazorpayError ? `${error.status} ${error.body}` : error,
     );
+    if (seat) await releaseSeat(reference);
     return NextResponse.json({ error: "Payment could not be started. Please try again, or message us on WhatsApp." }, { status: 502 });
   }
 }

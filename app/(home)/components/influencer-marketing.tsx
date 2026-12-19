@@ -385,7 +385,7 @@ export function InfluencerMarketing({ onPage = false, opening }: { onPage?: bool
 
                 <Link
                   /* Stays on the landing page: only the two forms change page. */
-                  href="/#library"
+                  href="/case-studies"
                   aria-label="See influencer campaigns"
                   className="grid size-11 shrink-0 place-items-center rounded-full border border-white/20 text-bone transition-colors hover:border-brand hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 >

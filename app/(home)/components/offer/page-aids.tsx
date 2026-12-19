@@ -265,9 +265,12 @@ export function JumpBar({ links, bookHref }: { links: JumpLink[]; bookHref?: str
 export function MobileCta({
   primary,
   bookHref,
+  bookLabel,
 }: {
   primary: { label: string; href: string };
   bookHref: string;
+  /** The second button's words, when it isn't the call (the redesign: "Subscriptions"). */
+  bookLabel?: string;
 }) {
   const [shown, setShown] = useState(false);
 
@@ -302,8 +305,14 @@ export function MobileCta({
         {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
         className="glass-strong flex h-12 items-center justify-center gap-2 rounded-full px-4 text-small text-bone shadow-[var(--shadow-panel)]"
       >
-        <CalendarDays className="size-4 text-brand-ink" aria-hidden />
-        Book a call
+        {bookLabel ? (
+          bookLabel
+        ) : (
+          <>
+            <CalendarDays className="size-4 text-brand-ink" aria-hidden />
+            Book a call
+          </>
+        )}
       </a>
     </div>
   );

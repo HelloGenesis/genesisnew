@@ -52,6 +52,8 @@ type CheckoutResult = {
   mode?: "razorpay" | "razorpay-subscription" | "whatsapp";
   url?: string;
   error?: string;
+  /** The subscription is full this month: its slug, for the waitlist. */
+  waitlist?: string;
   key?: string;
   subscriptionId?: string;
   reference?: string;
@@ -63,6 +65,7 @@ export function CartPageView() {
   const { lines, ready } = useCart();
   const [status, setStatus] = useState<"idle" | "sending" | "error">("idle");
   const [error, setError] = useState("");
+  const [waitlist, setWaitlist] = useState("");
   const [countryCode, setCountryCode] = useState(DEFAULT_COUNTRY);
   const [phoneDial, setPhoneDial] = useState(findCountry(DEFAULT_COUNTRY).dial);
   const [businessDial, setBusinessDial] = useState(findCountry(DEFAULT_COUNTRY).dial);
@@ -126,6 +129,7 @@ export function CartPageView() {
         }),
       });
       const result = (await response.json()) as CheckoutResult;
+      setWaitlist(result.waitlist ?? "");
       if (!response.ok) throw new Error(result.error ?? "Payment could not be started.");
       if (result.mode === "razorpay-subscription" && result.subscriptionId && result.key) {
         await openSubscriptionCheckout(result, () => setStatus("idle"));
@@ -357,6 +361,14 @@ export function CartPageView() {
             {status === "error" && (
               <p role="alert" className="mt-3 text-small text-brand-ink">
                 {error}
+                {waitlist && (
+                  <>
+                    {" "}
+                    <a href={`/subscriptions/${waitlist}#waitlist`} className="underline underline-offset-4">
+                      Join the waitlist
+                    </a>
+                  </>
+                )}
               </p>
             )}
             {/* How you can pay — the same promise as /pricing, in brief (Genesis, 2 Oct 2026). */}

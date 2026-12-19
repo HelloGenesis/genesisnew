@@ -20,6 +20,7 @@
 
 import { inr, monthlyListFigure, price } from "./money";
 import { cleanChoice, priceExtras, type ExtraLine, type ExtrasChoice } from "./extras";
+import { subscriptionProductId, subscriptions } from "./hire/subscriptions";
 import { products } from "./products";
 import { taxFor } from "./regions";
 import { aiPlans } from "./verticals/ai-labs";
@@ -56,6 +57,11 @@ export type Product = {
   inPerson?: boolean;
   /** The most one order may hold. */
   maxQty?: number;
+  /**
+   * One of the three public subscriptions (lib/hire/subscriptions): a fixed
+   * monthly price, `amount`, with no quarterly option and no uplift.
+   */
+  fixedMonthly?: boolean;
 };
 
 /* ---------------------------------------------------------------- catalogue */
@@ -101,7 +107,23 @@ const GROUP: Record<VerticalKey, string> = {
   influence: "Influence",
 };
 
+/** The three public subscriptions share a group, so one order holds one of them (samePackage). */
+export const SUBSCRIPTION_GROUP = "Genesis Subscriptions";
+
 const all: Product[] = [
+  ...subscriptions.map(
+    (item): Product => ({
+      id: subscriptionProductId(item.slug),
+      name: item.name,
+      group: SUBSCRIPTION_GROUP,
+      vertical: item.vertical,
+      kind: "membership",
+      amount: item.monthly,
+      unit: "per month",
+      includes: item.includes,
+      fixedMonthly: true,
+    }),
+  ),
   /* Enterprise plans are sold by conversation, never at checkout — `contactOnly`. */
   ...aiPlans.plans
     .filter((plan) => !plan.contactOnly)
@@ -194,6 +216,7 @@ export const maxQty = (product: Product) => (product.kind === "membership" ? 1 :
 /** What one unit of a product costs at checkout, in rupees. */
 export function unitCharge(product: Product, billing: Billing = "quarterly") {
   if (product.amount === undefined) return 0;
+  if (product.fixedMonthly) return product.amount;
   if (product.kind !== "membership" || product.rate === undefined) return product.amount;
   /* A quarter is paid upfront; monthly is the +10% figure, one month at a time. */
   return billing === "quarterly" ? product.amount * 3 : monthlyListFigure(product.rate) - 1;
@@ -201,6 +224,7 @@ export function unitCharge(product: Product, billing: Billing = "quarterly") {
 
 export function billingNote(product: Product, billing: Billing = "quarterly") {
   if (product.kind !== "membership") return product.unit ?? "";
+  if (product.fixedMonthly) return "Billed monthly · cancel before the next cycle";
   return billing === "quarterly"
     ? `${price(product.rate!)} per month · 3 months upfront`
     : `Billed monthly`;
@@ -234,8 +258,9 @@ export function priceCart(lines: readonly CartLine[], options: { country?: strin
     so they share a cycle: the last membership's choice, which is the one the
     buyer touched most recently (the cart keeps them in step as well).
   */
-  const orderBilling: Billing =
-    [...kept].reverse().find((line) => findProduct(line.id)?.kind === "membership")?.billing ?? "quarterly";
+  const orderBilling: Billing = kept.some((line) => findProduct(line.id)?.fixedMonthly)
+    ? "monthly"
+    : ([...kept].reverse().find((line) => findProduct(line.id)?.kind === "membership")?.billing ?? "quarterly");
   const priced: PricedLine[] = [];
   for (const line of kept) {
     const product = findProduct(line.id);

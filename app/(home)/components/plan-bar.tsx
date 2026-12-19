@@ -9,6 +9,8 @@ import type { VerticalKey } from "@/lib/verticals/types";
 import { cn } from "@/lib/utils";
 
 import { DivisionOffers } from "./offer-slider";
+import { DivisionProjectPanel } from "@/components/hire/division-project-panel";
+import { DIVISION_FOR_VERTICAL } from "@/lib/hire/briefs";
 
 /**
  * THE PRODUCT, AT THE FOOT OF EACH DIVISION ON THE HOMEPAGE.
@@ -49,8 +51,10 @@ const GROUND =
   "radial-gradient(120% 140% at 0% 100%, rgb(245 146 62 / 0.22), transparent 45%), radial-gradient(120% 140% at 100% 0%, rgb(180 92 224 / 0.22), transparent 45%)";
 
 /** `plansOnly`: the plans and how it works, without the case-studies column — under a case study, which is already one. */
-export function PlanBar({ vertical, className, plansOnly = false }: { vertical: VerticalKey; className?: string; /** Kept for callers; the box no longer carries a button to the page. */
+export function PlanBar({ vertical, className, plansOnly = false, onPage = false }: { vertical: VerticalKey; className?: string; /** Kept for callers; the box no longer carries a button to the page. */
   onPage?: boolean; plansOnly?: boolean }) {
+  /* On a division page, the redesign's project panel instead of plans and prices (Genesis, 20 Dec 2026). */
+  if (onPage) return <DivisionProjectPanel division={DIVISION_FOR_VERTICAL[vertical]} className={className} />;
   const plan = homePlans[vertical];
   return (
     <Reveal delay={0.12} className={cn("mt-[var(--block-gap)] w-full", className)}>

@@ -2,37 +2,25 @@ import type { Metadata } from "next";
 
 import { pageMetadata } from "@/lib/seo";
 import { siteConfig } from "@/lib/site-config";
-import { AiContent } from "./components/ai-content";
-import { BrandingDesign } from "./components/branding-design";
-import { CaseStudies } from "./components/case-studies";
 import { ClientLogos } from "./components/client-logos";
-import { InfluencerMarketing } from "./components/influencer-marketing";
-import { Portfolio } from "./components/portfolio";
-import { Services } from "./components/services";
-import { Studios } from "./components/studios";
-import { JumpBar, type JumpLink } from "./components/offer/page-aids";
-import { CrmHomeSection } from "@/components/genesis/crm-home-section";
+import { HomeHero, HowWeWork, LargerProjects, MonthlyPlans, SelectedWork } from "./components/hire-home";
 import { FaqBlock } from "./components/offer/blocks";
-import { servicePages } from "@/lib/services";
-
-/* The homepage's sections, in the order they come. */
-const HOME_SECTIONS: JumpLink[] = [
-  { id: "case-studies", label: "Case studies" },
-  { id: "clients", label: "Clients" },
-  { id: "influence", label: "Influence" },
-  { id: "ai-lab", label: "AI Lab" },
-  { id: "studios", label: "Studios" },
-  { id: "brand-design", label: "Brand & Design" },
-  { id: "crm", label: "CRM" },
-  { id: "library", label: "Work" },
-];
 
 /*
-  THE TITLE WAS THE TAGLINE — 91 characters, so every result showed "Genesis
-  Media · Empowering brands with influencer marketing, creative co…" and cut
-  off before saying what the agency is or where. Brand first, then the three
-  things people search for, then the city, inside 60.
+  THE HOMEPAGE, REDESIGNED (Genesis, 20 Dec 2026): two ways to hire, said
+  plainly. A monthly subscription, payable online, or a project brief, with
+  no payment or call. Work first, then the two paths, then how it works.
+  The work library wall, the booking calendar and the CRM pitch are off the
+  homepage (the library lives at /case-studies; Nova keeps /resellers).
 */
+
+const HOME_FAQ = [
+  { q: "What's the difference between a subscription and a project?", a: ["A subscription is a fixed monthly plan with one price, which you can buy online. A project is anything of its own shape (a campaign, a shoot, an identity) that starts with a short brief and a quote."] },
+  { q: "Do I need to pay or book a call to send a project brief?", a: ["No. Send the brief and we'll get back to you about scope, timing and cost. You only pay once you approve a quote."] },
+  { q: "Can I cancel a subscription?", a: ["Yes. Stop it any time before the next billing cycle and it ends at the end of the month already paid for."] },
+  { q: "Where are you based?", a: [`In Mumbai. We work with brands across India and abroad; shoots are in Mumbai for now.`] },
+];
+
 export const metadata: Metadata = pageMetadata({
   title: "Genesis Media | Influencer, Content & AI Agency in Mumbai",
   absoluteTitle: true,
@@ -107,85 +95,14 @@ export const metadata: Metadata = pageMetadata({
  */
 export default function HomePage() {
   return (
-    <>
     <main>
-      {/* 01 — the Brain. Four verticals, one system, and the way in. */}
-      <Services />
-
-      {/* The "What we do" section is off the homepage (Genesis, 9 Dec 2026: "remove this"); see components/home-intro. */}
-
-      {/*
-        02 — WORK THAT MOVED A NUMBER, DIRECTLY UNDER THE ORB.
-
-        The strongest thing the page has to say, and it now says it first. It
-        carries the figures bar at its foot, so the block reads as a single
-        argument: here is the work, here is the scale it was done at.
-      */}
-      <CaseStudies />
-
-      {/*
-        03 — AND THEN WHO IT WAS FOR.
-
-        The client wall used to sit above the case studies, on the reasoning
-        that a visitor wants to know somebody has hired Genesis before they
-        read another word. Genesis has since put it below, and that is the
-        better order for the same reason the case studies lead: a logo wall
-        answers "is this a real company", which is a smaller question than
-        "can they do the thing", and the posters answer the bigger one. Read
-        after the work, thirty marks stop being a credential asking to be
-        taken on trust and become the client list behind what was just shown.
-
-        The sector strip stays under the marks, so the categories are a key
-        to the rail rather than a footnote to it.
-      */}
+      <HomeHero />
+      <SelectedWork />
       <ClientLogos />
-
-      {/* 05-08 — the four verticals, in Genesis's order (2 Oct 2026):
-          Influence, AI Lab, Studios, Brand & Design. AI Lab carries the
-          automation picture inside its own block. */}
-      <InfluencerMarketing />
-      <AiContent />
-      <Studios />
-      <BrandingDesign />
-      {/* Genesis Media CRM, the product, above Work (Genesis, 14 Oct 2026); its plans are off the homepage (9 Dec 2026). */}
-      <CrmHomeSection />
-
-      {/* The portfolio above the pricing (Genesis, 4 Oct 2026: "case studies will go above membership"). */}
-      {/*
-        09 — THE PORTFOLIO, once every division has had its say.
-
-        It was merged into the client wall for a round. Genesis's order splits
-        them again, and at these two depths that is right: the wall answers
-        "should I keep reading" and the grid answers "show me everything",
-        which only lands after a visitor knows what the four divisions are.
-      */}
-      <Portfolio />
-
-      {/*
-        THE QUESTIONS PEOPLE ASK ABOUT GENESIS (Genesis, 6 Oct 2026: "add FAQs
-        on the main homepage"): two from each division's own list, in the
-        divisions' order, with the FAQPage data that goes with them.
-      */}
-      <FaqBlock
-        heading="Genesis Media: FAQs"
-        items={servicePages.flatMap((service) => service.faqs.slice(0, 2)).map((faq) => ({ q: faq.question, a: [faq.answer] }))}
-      />
-
-      {/* The subscriptions band is off the homepage for now (Genesis, 6 Oct 2026: "remove this section for now"); see PricingStrip. */}
-
-
-      {/*
-        NO FORM ON THE HOMEPAGE (Genesis, 28 Sep 2026). The page ends on the
-        footer's booking calendar and membership card, which carries
-        id="contact", so every "contact" link still lands.
-      */}
+      <MonthlyPlans />
+      <LargerProjects />
+      <HowWeWork />
+      <FaqBlock heading="Questions" items={HOME_FAQ} />
     </main>
-    {/*
-      THE SECTION BAR ON THE RIGHT, as on the division pages (Genesis, 3 Oct
-      2026: "add a slider on the homepage as well, on the right"). Outside
-      <main>, whose children are skipped while off screen — see VerticalPage.
-    */}
-    <JumpBar links={HOME_SECTIONS} bookHref="#book-a-call" />
-    </>
   );
 }

@@ -187,3 +187,54 @@ export async function captureSubmission(kind: string, submissionId: string, data
     console.error("[crm] capture failed", error);
   }
 }
+
+/*
+ * A PROJECT BRIEF FROM /start-a-project (Genesis, 20 Dec 2026): one lead per
+ * brief, however many divisions it spans, with the whole brief in its notes.
+ * Same table, same staff email and sheet as an enquiry, so assignment and
+ * follow-up work as they always have. Returns the lead id.
+ */
+export async function captureBrief(
+  submissionId: string,
+  brief: {
+    name: string;
+    email: string | null;
+    phone: string | null;
+    company: string | null;
+    division: Division | null;
+    interest: string;
+    valuePaise: number;
+    notes: string;
+  },
+): Promise<string | null> {
+  if (!isDatabaseConfigured()) return null;
+  const prisma = getPrisma();
+  const lead = await prisma.lead.upsert({
+    where: { contactSubmissionId: submissionId },
+    create: {
+      contactSubmissionId: submissionId,
+      name: brief.name,
+      email: brief.email?.toLowerCase() ?? null,
+      phone: brief.phone,
+      company: brief.company,
+      division: brief.division,
+      interest: brief.interest,
+      source: "WEBSITE_FORM",
+      valuePaise: brief.valuePaise,
+      nextFollowUp: new Date(),
+      notes: brief.notes,
+    },
+    update: {},
+  });
+  await queueSheet("leads", lead.id);
+  await queueStaffEmail({
+    kind: "lead_new",
+    scope: "leads",
+    subject: `New project brief · ${lead.name}${lead.company ? ` (${lead.company})` : ""}`,
+    text: ["Project brief from the website.", "", lead.notes, "", `Open the lead: ${appUrl(`/admin/leads/${lead.id}`)}`]
+      .filter(Boolean)
+      .join("\n"),
+    dedupeKey: `lead-new:${lead.id}`,
+  });
+  return lead.id;
+}

@@ -29,6 +29,7 @@ import {
   unitCharge,
 } from "@/lib/cart";
 import type { ExtrasChoice } from "@/lib/extras";
+import { PUBLIC_PRODUCT_IDS } from "@/lib/hire/subscriptions";
 import { shootNote } from "@/lib/regions";
 import { cn } from "@/lib/utils";
 
@@ -93,8 +94,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]") as CartLine[];
+      /* Only the three public subscriptions are sold online now (lib/hire/subscriptions): an older cart is emptied of the rest. */
       // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating from storage once, after mount
-      setLines(Array.isArray(saved) ? saved.filter((line) => findProduct(line.id)) : []);
+      setLines(Array.isArray(saved) ? saved.filter((line) => findProduct(line.id) && PUBLIC_PRODUCT_IDS.has(line.id)) : []);
     } catch {
       /* no storage — start empty */
     }

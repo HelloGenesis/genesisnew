@@ -127,7 +127,12 @@ const ENTER = {
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
-export function DivisionBoard() {
+/**
+ * `compact`: the redesigned homepage hero (Genesis, 20 Dec 2026), where the
+ * orb is a smaller index to the four divisions beside the copy, and each
+ * name opens that division's overview.
+ */
+export function DivisionBoard({ compact = false }: { compact?: boolean } = {}) {
   const [active, setActive] = useState<number | null>(null);
   /**
    * The division a reader has just clicked, held for the length of the scroll.
@@ -222,7 +227,12 @@ export function DivisionBoard() {
         height bound that keeps the orb, the pills and the hero line under it
         inside one screen.
       */
-      className="relative mx-auto mb-14 mt-8 w-[min(calc(100vw-5rem),24rem,46vh)] lg:mb-12 lg:mt-4 lg:w-[min(64vh,calc(100dvh-19rem),40rem)]"
+      className={cn(
+        "relative mx-auto",
+        compact
+          ? "my-6 w-[min(calc(100vw-9rem),18rem,38vh)] lg:my-0 lg:w-[min(48vh,26rem,72%)]"
+          : "mb-14 mt-8 w-[min(calc(100vw-5rem),24rem,46vh)] lg:mb-12 lg:mt-4 lg:w-[min(64vh,calc(100dvh-19rem),40rem)]",
+      )}
     >
       <motion.div
         /* Visible from the first paint, only the scale animates (SEO review, 24 Nov 2026: content hidden behind animations). */
@@ -303,7 +313,7 @@ export function DivisionBoard() {
               style={{ transform: `${lift} scale(${isActive || chosen === index ? 1.035 : 1})` }}
             >
               <Link
-                href={pricing?.href ?? service.href}
+                href={compact ? service.href : (pricing?.href ?? service.href)}
                 prefetch={false}
                 onFocus={() => setActive(index)}
                 onBlur={leave}

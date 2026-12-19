@@ -338,14 +338,14 @@ export function GlassNav() {
             rather than a ring drawn on it.
           */}
           <GlassButton
-            /* "Book a 15-min Call" in the bar (Genesis, 4 Oct 2026), down to the footer's calendar. */
-            href="/#book-a-call"
+            /* Start a Project, the second way to hire (Genesis, 20 Dec 2026, the redesign). */
+            href="/start-a-project"
             variant="brand"
             size="sm"
             className="site-cta hidden transition-[transform,box-shadow] duration-300 ease-out motion-safe:hover:-translate-y-px motion-safe:hover:shadow-[0_6px_20px_-6px_rgb(255_197_22/0.55)] sm:inline-flex"
             arrow
           >
-            Book a 15-min Call
+            Start a Project
           </GlassButton>
           {/* On the Nova by Genesis page, its free trial instead (Genesis, 31 Oct 2026); swapped in CSS (globals.css). */}
           <GlassButton
@@ -369,6 +369,22 @@ export function GlassNav() {
           </button>
         </div>
       </nav>
+
+      {/*
+        BOTH WAYS TO HIRE, ON A PHONE, BEFORE THE MENU (Genesis, 20 Dec 2026):
+        a slim row under the pill. Hidden from sm, where the bar has room for
+        its own Start a Project, and on the Nova page (site-cta).
+      */}
+      {!menuOpen && (
+        <div className="site-cta pointer-events-auto absolute inset-x-3 top-[4.15rem] grid grid-cols-2 gap-2 sm:hidden">
+          <Link href="/pricing" className="glass inline-flex h-10 items-center justify-center rounded-full text-[0.8125rem] text-bone">
+            Explore Subscriptions
+          </Link>
+          <Link href="/start-a-project" className="inline-flex h-10 items-center justify-center rounded-full bg-brand text-[0.8125rem] font-medium text-on-brand">
+            Start a Project
+          </Link>
+        </div>
+      )}
 
       {/* Mobile sheet */}
       <AnimatePresence>
@@ -515,15 +531,14 @@ export function GlassNav() {
             </ul>
 
 
-            <GlassButton
-              href="/#book-a-call"
-              variant="brand"
-              size="md"
-              arrow
-              className="site-cta mt-3 w-full"
-            >
-              Book a 15-min Call
-            </GlassButton>
+            <div className="site-cta mt-3 grid grid-cols-2 gap-2">
+              <Link href="/pricing" onClick={() => setMenuOpen(false)} className="inline-flex min-h-11 items-center justify-center rounded-full border border-[var(--glass-border)] px-3 text-small text-bone">
+                Explore Subscriptions
+              </Link>
+              <Link href="/start-a-project" onClick={() => setMenuOpen(false)} className="inline-flex min-h-11 items-center justify-center rounded-full bg-brand px-3 text-small font-medium text-on-brand">
+                Start a Project
+              </Link>
+            </div>
             <GlassButton href="#trial" variant="brand" size="md" arrow className="nova-cta-menu mt-3 w-full" onClick={() => setMenuOpen(false)}>
               Start free trial
             </GlassButton>

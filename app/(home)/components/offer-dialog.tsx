@@ -305,7 +305,7 @@ function OfferDetail({ tile }: { tile: Tile }) {
             <h3 id={`${tile.key}-studies`} className="font-sans text-lead text-bone">
               Previous work<span className="max-sm:hidden"> &amp; case studies</span>
             </h3>
-            <Link href="/#library" data-page-link className="whitespace-nowrap text-small text-ash hover:text-brand-ink">
+            <Link href="/case-studies" data-page-link className="whitespace-nowrap text-small text-ash hover:text-brand-ink">
               All case studies
             </Link>
           </div>

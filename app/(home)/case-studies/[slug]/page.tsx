@@ -22,6 +22,22 @@ import { servicePageForVertical } from "@/lib/services";
 import { divisionPages } from "@/lib/site-config";
 import { Breadcrumbs, StudyCard } from "../../components/service-page";
 import { campaignFilmsForSlug } from "@/lib/case-study-pages";
+import { SimilarProjectLink } from "@/components/hire/similar-project-link";
+import { divisions, type DivisionKey } from "@/lib/hire/briefs";
+
+/** A study's division, as its copy names it, → the brief page it opens. */
+function similarDivision(name: string | undefined): DivisionKey {
+  if (name === "Influence") return "influence";
+  if (name === "AI Lab" || name === "AI Labs") return "ai-lab";
+  if (name === "Brand & Design") return "brand-design";
+  return "studios";
+}
+
+/** "/work/clips/7-shubhutsav-1.mp4" → "7-shubhutsav-1": the clip's name, nothing else. */
+function leadClip(path: string | undefined) {
+  const name = path?.split("/").pop()?.replace(/\.mp4$/, "");
+  return name && /^[a-z0-9-]{1,40}$/i.test(name) ? name : undefined;
+}
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -161,14 +177,16 @@ export default async function CaseStudyPage({ params }: Props) {
         </div>
 
         <div className="mt-14 flex flex-wrap items-center gap-3 border-t border-[var(--glass-border)] pt-10">
-          <GlassButton
-            href="/#contact"
-            quickContact={`case-study:${page.slug}`}
-            variant="brand"
-            arrow
-          >
-            Start a project
-          </GlassButton>
+          {/*
+            START A SIMILAR PROJECT (the redesign, Genesis, 20 Dec 2026): the
+            division's brief page, carrying this study and its lead clip as a
+            removable "Inspired by…". Only the study's id and clip name travel
+            in the URL, never anything about the visitor.
+          */}
+          <SimilarProjectLink
+            href={`${divisions[similarDivision(copy.division)].briefPath}?${new URLSearchParams({ from: page.slug, ...(leadClip(page.preview) ? { clip: leadClip(page.preview)! } : {}) }).toString()}`}
+            slug={page.slug}
+          />
           {service && serviceLabel && (
             <GlassButton href={`/${service.slug}`} variant="glass" arrow>
               {serviceLabel}

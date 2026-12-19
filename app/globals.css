@@ -2387,3 +2387,14 @@ body:has([data-nova-page]) .nova-nav-mobile {
         box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.95) inset, 0 10px 28px -14px rgb(60 40 120 / 0.28), 0 0 22px -12px rgb(255 143 184 / 0.45);
     }
 }
+
+/*
+  THE BRIEF FORM'S STICKY BUTTONS OWN THE FOOT OF A PHONE (the redesign,
+  Genesis, 20 Dec 2026): the floating WhatsApp button would sit on top of
+  Continue, so it steps aside while a brief is open on a small screen.
+*/
+@media (max-width: 639px) {
+  body:has([data-brief-form]) .wa-float {
+    display: none;
+  }
+}

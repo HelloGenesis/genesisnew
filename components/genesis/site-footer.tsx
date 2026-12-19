@@ -5,7 +5,6 @@ import { Atmosphere } from "@/components/genesis/atmosphere";
 import { GenesisMark } from "@/components/genesis/genesis-mark";
 import { SocialStars } from "@/components/genesis/social-stars";
 import { Reveal } from "@/components/genesis/reveal";
-import { BookingCalendar } from "@/components/genesis/booking-calendar";
 import { footerCta } from "@/lib/home-content";
 import { footerNav, siteConfig, telHref } from "@/lib/site-config";
 
@@ -48,8 +47,27 @@ export function SiteFooter() {
           BookingCalendar for what a pick does while the real calendar link
           is still to come.
         */}
+        {/*
+          THE TWO WAYS TO HIRE, AT THE HEAD OF EVERY FOOTER (Genesis, 20 Dec
+          2026, the redesign). This replaces the 15-minute call calendar:
+          neither path needs a call any more. The calendar component is kept
+          (booking-calendar.tsx) in case a real booking link arrives.
+        */}
         <Reveal>
-          <BookingCalendar />
+          <div className="glass glass-strong glass-lit mb-6 grid gap-6 rounded-panel p-6 sm:p-10 xl:-mx-16 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+            <div>
+              <p className="text-h3 font-normal leading-tight text-bone">Ready when you are.</p>
+              <p className="mt-2 text-body text-ash">Choose a monthly plan and pay online, or send a project brief. Neither needs a call.</p>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row lg:justify-end">
+              <Link href="/pricing" className="inline-flex min-h-12 items-center justify-center rounded-full bg-brand px-7 font-medium text-on-brand transition hover:bg-brand-soft">
+                Explore Subscriptions
+              </Link>
+              <Link href="/start-a-project" className="inline-flex min-h-12 items-center justify-center rounded-full border border-bone/30 px-7 text-bone transition hover:border-brand">
+                Start a Project
+              </Link>
+            </div>
+          </div>
         </Reveal>
 
         {/*

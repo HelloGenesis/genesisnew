@@ -11,24 +11,6 @@
   cycle between two data modules fails at import with an error that names
   neither of them (see the one case-study-pages hit).
 */
-import { services } from "./home-content";
-
-/**
- * Which homepage section each division's service card belongs to.
- *
- * `services.items` is keyed by the brand's own names — "Genesis.Influence",
- * "Genesis.AILab" — and `divisionPages` by route and section. Joining them
- * needs one table, and it lives here rather than in either list because it is
- * a fact about the PAIR: getting a key wrong returns undefined and silently
- * drops a column rather than failing, so it is worth having somewhere
- * obvious.
- */
-const sectionForDivision: Record<string, string> = {
-  "Genesis.Influence": "influence",
-  "Genesis.Studios": "studios",
-  "Genesis.AILab": "ai-lab",
-  "Genesis.BrandDesign": "brand-design",
-};
 
 export type NavItem = {
   label: string;
@@ -449,79 +431,29 @@ export const sectionForPage: Record<string, string> = Object.fromEntries(
 */
 const HIDDEN_NAV = new Set(["Pricing", "Contact"]);
 
+/*
+  THE BAR, REDESIGNED (Genesis, 20 Dec 2026): Work, Services, Subscriptions &
+  Pricing, then Log in and Start a Project (glass-nav). Services is one
+  keyboard-accessible menu of the four divisions with a line each. "About"
+  waits until there is a genuine About page to link to.
+*/
 export const navItems: NavItem[] = ([
-  /*
-    SERVICES, AND IT IS THE ONE MENU ON THE BAR.
-
-    IT REPLACED "PORTFOLIO", at Genesis's instruction, and the trade is a good
-    one. Portfolio pointed at #library — a section a reader reaches by
-    scrolling anyway, and one the footer, the case-study section and three
-    division CTAs all already link to. The four divisions had no route from
-    the bar at all: they were taken off it when the Brain became the first
-    thing on the page, on the reasoning that a diagram of four names is a
-    better way in than four grey words. That holds for a visitor who LANDS on
-    the homepage and fails for everyone else — from a case study, a division
-    page or a form, there was no way to reach Influence but to go home first.
-
-    A MENU RATHER THAN FOUR ITEMS, because four more links across the bar is
-    what was removed. Folded behind one word they cost the width of one word.
-
-    The href is the Brain. A reader who clicks the trigger instead of picking
-    from the menu gets the picture the menu is a text version of.
-  */
-  /*
-    EACH DIVISION ON THE BAR, WITH ITS OWN MENU (Genesis, 2 Oct 2026: "get
-    this out in the menu and give each a separate dropdown"). The four used
-    to share one "Services" panel; now AI Lab, Studios, Brand & Design and
-    Influence each open their own: the division's mark, its five services
-    (each linking to its page, the only page that describes them), and a link
-    to the page itself.
-  */
-  ...divisionPages.map(({ label, href, section }): NavItem => {
-    const division = services.items.find((item) => sectionForDivision[item.title] === section);
-    return {
-      label: division?.short ?? label,
-      href,
-      items: [...(division?.menu ?? [])],
-      short: division?.short,
-      ramp: division?.ramp,
-    };
-  }),
-  { label: "Case Studies", href: "/case-studies" },
-  /*
-    PRICING, AS A SMALL MENU (Genesis, 29 Sep 2026): the two ways to buy —
-    one-time projects and memberships — each opening its own part of
-    /pricing. The trigger still carries /pricing for crawlers.
-  */
+  { label: "Work", href: "/case-studies" },
   {
-    label: "Pricing",
-    href: "/pricing",
+    label: "Services",
+    href: "/start-a-project",
     children: [
-      {
-        label: "Pay-per-project",
-        href: "/pricing#one-time",
-        description: "Sixteen standalone products, bought once.",
-      },
-      {
-        label: "Explore Subscriptions",
-        href: "/pricing#plans",
-        description: "Monthly plans for AI, Studios and Brand & Design.",
-        workMode: "membership",
-      },
+      { label: "Genesis Influence", href: "/influencer-marketing", description: "Creator campaigns, celebrities, UGC and regional activations." },
+      { label: "Genesis Studios", href: "/content-production", description: "Brand films, events, founder shoots, explainers and editing." },
+      { label: "Genesis AI Lab", href: "/ai-content-automation", description: "AI avatars, AI films, product visuals, localisation, automation." },
+      { label: "Genesis Brand & Design", href: "/brand-design", description: "Identities, refreshes, campaign design and pitch decks." },
     ],
   },
-  /*
-    "I'M A CREATOR" AND "CAREER" MOVED TO THE FOOTER. Both were put on the
-    bar at Genesis's request, but a buyer scanning it met two links that are
-    not for them before reaching Contact. The bar now carries only the
-    buying path — Services, Case Studies, Pricing, Contact — and both forms
-    stay one click away in the footer's General column.
-  */
-  contactItem("Contact"),
+  { label: "Subscriptions & Pricing", href: "/pricing" },
 ] satisfies NavItem[]).filter((item) => !HIDDEN_NAV.has(item.label));
 
 /** The one navigation item that is meant to look like an action. */
-export const primaryCta = { label: "Start a Project", href: "/#contact" } as const;
+export const primaryCta = { label: "Start a Project", href: "/start-a-project" } as const;
 
 /**
  * Footer groupings — Genesis's own list of links, in three columns.
@@ -586,9 +518,8 @@ export const footerNav: { heading: string; items: NavItem[] }[] = [
         position. The division hrefs are real pages, and SmoothScroll maps
         them to their sections while you are on the homepage.
       */
-      { label: "Work", href: "/#library" },
-      { label: "Case Studies", href: "/case-studies" },
-      { label: "Pricing", href: "/pricing" },
+      { label: "Work", href: "/case-studies" },
+      { label: "Subscriptions & Pricing", href: "/pricing" },
       /*
         THE DIVISIONS BY THEIR OWN NAMES — Genesis's footer structure lists
         "Influence / Studios / AI Lab / Brand & Design", not the page titles.
@@ -606,13 +537,14 @@ export const footerNav: { heading: string; items: NavItem[] }[] = [
   {
     heading: "General",
     items: [
-      contactItem("Start a Project"),
+      /* The project action is the brief, never a chat (Genesis, 20 Dec 2026). */
+      { label: "Start a Project", href: "/start-a-project" },
       /*
         The same chat, with the same message, as AI Lab's own CTA — built
         from whatsappLink rather than typed out, so the two cannot drift.
       */
       {
-        label: "Build Your AI Avatar",
+        label: "Build Your AI Avatar (Chat on WhatsApp)",
         /*
           Falls back to the enquiry form when there is no number in
           siteConfig — the same switch the floating button honours. A footer
@@ -625,7 +557,7 @@ export const footerNav: { heading: string; items: NavItem[] }[] = [
       { label: "I'm a Creator", href: "/creator" },
       { label: "Resellers", href: "/resellers" },
       { label: "Careers", href: "/careers" },
-      contactItem("Contact"),
+      contactItem("Chat on WhatsApp"),
     ],
   },
 ];

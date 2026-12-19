@@ -27,7 +27,7 @@ export function WhatsappButton() {
       // party and there is no reason to hand it the page it came from.
       rel="noopener noreferrer"
       aria-label="Chat with Genesis on WhatsApp"
-      className="fixed bottom-5 right-5 z-40 grid size-12 place-items-center rounded-full bg-[#25D366] text-black shadow-[0_8px_30px_-6px_rgb(0_0_0/0.5)] transition-transform duration-200 ease-out hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-transparent motion-reduce:transition-none motion-reduce:hover:scale-100 sm:bottom-6 sm:right-6"
+      className="wa-float fixed bottom-5 right-5 z-40 grid size-12 place-items-center rounded-full bg-[#25D366] text-black shadow-[0_8px_30px_-6px_rgb(0_0_0/0.5)] transition-transform duration-200 ease-out hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-transparent motion-reduce:transition-none motion-reduce:hover:scale-100 sm:bottom-6 sm:right-6"
     >
       {/*
         WhatsApp's own glyph, inline. lucide has no WhatsApp icon, and pulling

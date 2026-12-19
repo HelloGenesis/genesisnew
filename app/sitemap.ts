@@ -1,4 +1,6 @@
 import type { MetadataRoute } from "next";
+import { DIVISION_ORDER, divisions } from "@/lib/hire/briefs";
+import { subscriptions } from "@/lib/hire/subscriptions";
 
 import { caseStudyPages } from "@/lib/case-study-pages";
 import { absoluteUrl, FILMS_PUBLISHED } from "@/lib/seo";
@@ -43,6 +45,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.9,
     })),
     { url: absoluteUrl("/pricing"), lastModified: built, changeFrequency: "monthly", priority: 0.8 },
+    /* The two ways to hire (the redesign, Genesis, 20 Dec 2026). */
+    { url: absoluteUrl("/start-a-project"), lastModified: built, changeFrequency: "monthly", priority: 0.8 },
+    ...DIVISION_ORDER.map((key) => ({ url: absoluteUrl(divisions[key].briefPath), lastModified: built, changeFrequency: "monthly" as const, priority: 0.7 })),
+    ...subscriptions.map((item) => ({ url: absoluteUrl(`/subscriptions/${item.slug}`), lastModified: built, changeFrequency: "monthly" as const, priority: 0.7 })),
     { url: absoluteUrl("/case-studies"), lastModified: built, changeFrequency: "weekly", priority: 0.8 },
     { url: absoluteUrl("/careers"), lastModified: built, changeFrequency: "weekly", priority: 0.6 },
     { url: absoluteUrl("/creator"), lastModified: built, changeFrequency: "monthly", priority: 0.6 },

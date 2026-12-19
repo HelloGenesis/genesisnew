@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { ClearCart } from "@/components/genesis/clear-cart";
+import { TrackView } from "@/components/hire/track-view";
 import { GlassButton } from "@/components/genesis/glass-button";
 import { SectionLabel } from "@/components/genesis/section-label";
 import { bookingHref } from "@/lib/pricing";
@@ -52,6 +53,8 @@ export default async function CartCompletePage({ searchParams }: { searchParams:
   return (
     <main className="mx-auto w-full max-w-3xl px-6 pb-[var(--section-pad)] pt-32 text-center sm:pt-40">
       {paid && !crm && <ClearCart />}
+      {/* No order details in the event: only that a subscription checkout finished. */}
+      {paid && !crm && membership && <TrackView event="subscription_checkout_complete" />}
       <SectionLabel dot tone="brand" className="justify-center">
         {paid ? "Payment received" : "Payment not completed"}
       </SectionLabel>

@@ -8,7 +8,8 @@ import { posterSrc } from "@/lib/poster";
 import { cn } from "@/lib/utils";
 import { VIDEO_GUARD_CLIENT } from "@/lib/video-guard";
 import { CaseStudyBody } from "./case-study-body";
-import { PlanBar } from "@/app/(home)/components/plan-bar";
+import { SimilarProjectLink } from "@/components/hire/similar-project-link";
+import { DIVISION_FOR_VERTICAL, divisions } from "@/lib/hire/briefs";
 import { caseStudyPages, relatedStudies } from "@/lib/case-study-pages";
 import { servicePageForVertical } from "@/lib/services";
 import type { VerticalKey } from "@/lib/verticals/types";
@@ -319,8 +320,16 @@ export function CaseStudyView({
           </p>
         </div>
       )}
-      {copy?.division && (
-        <PlanBar vertical={DIVISION_KEY[copy.division] ?? "studios"} onPage plansOnly className="!mt-6" />
+      {/*
+        NO CATALOGUE UNDER A STUDY (the redesign, Genesis, 20 Dec 2026). In a
+        window, one way on: a brief for a similar project, carrying this
+        study. On the study's own page the page ends with that button itself.
+      */}
+      {copy?.division && pageHref && (
+        <SimilarProjectLink
+          href={`${divisions[DIVISION_FOR_VERTICAL[DIVISION_KEY[copy.division] ?? "studios"]].briefPath}?from=${encodeURIComponent(pageHref.split("/").pop() ?? "")}`}
+          slug={pageHref.split("/").pop() ?? ""}
+        />
       )}
     </article>
   );

@@ -17,7 +17,7 @@
     "crm:seed": "tsx scripts/crm-seed.mts",
     "staff:grant": "tsx scripts/grant-staff.mts",
     "indexnow": "tsx scripts/indexnow.mts",
-    "test": "tsx --conditions react-server --test tests/money.test.mts",
+    "test": "tsx --conditions react-server --test tests/money.test.mts tests/hire.test.mts",
     "test:db": "tsx --conditions react-server --env-file=.env.development.local --test tests/*.test.mts"
   },
   "dependencies": {

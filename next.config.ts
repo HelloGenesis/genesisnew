@@ -73,16 +73,28 @@ const WIX_REDIRECTS = [
 ].map((redirect) => ({ ...redirect, permanent: true }));
 
 /*
-  THE FIRST PRICING BRIEF'S PAGES. /pricing/influence and the other three
-  were a membership page per vertical; the vertical-pages brief moved each
-  vertical's pricing onto the vertical's own page, so each old URL goes there,
-  to its pricing block.
+  OLD PRICING ADDRESSES (Genesis, 20 Dec 2026: the redesign). Division
+  pricing is gone: each division now has a dedicated Start a Project page,
+  and /pricing compares only the three monthly subscriptions. So the first
+  pricing brief's per-vertical pages, and /pricing?v=<vertical> links from
+  the second, open that division's project brief. Old #pricing / #plans
+  anchors on a division page are caught in the browser (LegacyHash).
 */
+const PROJECT_PAGE = {
+  influence: "/influencer-marketing/start-a-project",
+  "ai-labs": "/ai-content-automation/start-a-project",
+  studios: "/content-production/start-a-project",
+  "brand-design": "/brand-design/start-a-project",
+} as const;
+
 const PRICING_REDIRECTS = [
-  { source: "/pricing/influence", destination: "/influencer-marketing#pricing" },
-  { source: "/pricing/ai-labs", destination: "/ai-content-automation#pricing" },
-  { source: "/pricing/studios", destination: "/content-production#pricing" },
-  { source: "/pricing/brand-design", destination: "/brand-design#pricing" },
+  ...Object.entries(PROJECT_PAGE).map(([vertical, destination]) => ({ source: `/pricing/${vertical}`, destination })),
+  ...Object.entries(PROJECT_PAGE).map(([vertical, destination]) => ({
+    source: "/pricing",
+    has: [{ type: "query" as const, key: "v", value: vertical }],
+    destination,
+  })),
+  { source: "/subscriptions", destination: "/pricing" },
 ].map((redirect) => ({ ...redirect, permanent: true }));
 
 const nextConfig: NextConfig = {
@@ -164,8 +176,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     const slug = ":slug([a-z0-9-]+)";
     return [
-      { source: "/our-work", destination: "/#library", permanent: false },
-      { source: `/work/${slug}`, destination: "/#library", permanent: false },
+      { source: "/our-work", destination: "/case-studies", permanent: false },
+      { source: `/work/${slug}`, destination: "/case-studies", permanent: false },
       { source: `/avatars/${slug}`, destination: "/ai-content-automation", permanent: false },
       { source: "/influencer-campaigns", destination: "/influencer-marketing", permanent: true },
       { source: "/content-creation", destination: "/content-production", permanent: true },

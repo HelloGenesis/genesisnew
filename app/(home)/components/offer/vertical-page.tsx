@@ -7,6 +7,8 @@ import { breadcrumbJsonLd, serviceJsonLd } from "@/lib/seo";
 import { serviceOffers, type ServicePage } from "@/lib/services";
 import { verticalCard } from "@/lib/pricing";
 import type { VerticalKey } from "@/lib/verticals/types";
+import { LegacyHash } from "@/components/hire/legacy-hash";
+import { DIVISION_FOR_VERTICAL, divisions } from "@/lib/hire/briefs";
 import { JumpBar, MobileCta, type JumpLink } from "./page-aids";
 import { WorkModeProvider } from "./work-mode";
 
@@ -81,8 +83,15 @@ export function VerticalPage({
       an invisible sheet over the page that could swallow taps on a phone.
     */}
       {/* "Book a call" slides down to the footer's calendar, where the time is picked (Genesis, 2 Oct 2026). */}
-      <JumpBar links={jump} bookHref="#book-a-call" />
-      <MobileCta primary={{ label: "View Pricing", href: "#pricing" }} bookHref="#book-a-call" />
+      {/*
+        THE REDESIGN (Genesis, 20 Dec 2026): no price grid on a division page.
+        Its "Pricing" section is now the way into its own Start a Project page,
+        the phone bar offers that and the subscriptions, and an old #pricing
+        or #plans link opens the project page itself.
+      */}
+      <LegacyHash to={divisions[DIVISION_FOR_VERTICAL[current]].briefPath} />
+      <JumpBar links={jump.map((link) => (link.id === "pricing" ? { ...link, label: "Start a project" } : link))} />
+      <MobileCta primary={{ label: "Start a Project", href: divisions[DIVISION_FOR_VERTICAL[current]].briefPath }} bookHref="/pricing" bookLabel="Subscriptions" />
     </WorkModeProvider>
   );
 }
