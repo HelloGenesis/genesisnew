@@ -13,7 +13,7 @@ import { upstashConfigured } from "@/lib/env";
 import { razorpayKeys } from "@/lib/razorpay";
 
 import { ConnectorCard } from "@/components/crm/connector-card";
-import { connectorKeys } from "@/lib/crm/mcp-keys";
+import { connectorPanel } from "@/lib/crm/mcp-keys";
 import { usesAi } from "@/lib/crm/scope";
 
 import { disconnectGoogleDrive, retryEmail } from "../actions/finance";
@@ -79,7 +79,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {/* The CRM in ChatGPT or Claude (app/api/mcp): each owner's own link (Nova Copilot is for the owners only). */}
       {usesAi(viewer) && (
         <Card title="ChatGPT / Claude">
-          <ConnectorCard links={await connectorKeys(viewer.id)} />
+          <ConnectorCard {...await connectorPanel(viewer.id)} />
         </Card>
       )}
       <Card title="Google Contacts">
