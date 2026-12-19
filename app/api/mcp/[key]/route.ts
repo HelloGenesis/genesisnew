@@ -26,20 +26,46 @@ type RpcRequest = { jsonrpc: "2.0"; id?: string | number | null; method: string;
 const result = (id: RpcRequest["id"], value: unknown) => ({ jsonrpc: "2.0", id: id ?? null, result: value });
 const failure = (id: RpcRequest["id"], code: number, message: string) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 
-export async function GET() {
+/*
+ * WHY A LINK IS REFUSED, IN WORDS (Genesis, 19 Dec 2026: ChatGPT said only
+ * "The MCP server denied access"). Opened in a browser, the link says whether
+ * it works and, if not, why. Only someone holding the link can see this.
+ */
+async function check(key: string): Promise<{ ok: true; name: string } | { ok: false; why: string }> {
+  if (!isDatabaseConfigured()) return { ok: false, why: "The CRM's database isn't configured." };
+  if (!/^gmk_[A-Za-z0-9_-]{20,}$/.test(key)) return { ok: false, why: "This isn't a whole connector link: part of it is missing. Copy it again from the CRM (Setup → Integrations → ChatGPT / Claude); it ends in a long code after /api/mcp/gmk_." };
+  const userId = await userForConnectorKey(key);
+  if (!userId) return { ok: false, why: "This link was switched off, or was never made. Make a new one in the CRM: Setup → Integrations → ChatGPT / Claude → Make my connector link." };
+  if (!(await mayUseConnector(userId))) return { ok: false, why: "The connector isn't turned on for this account. In the CRM, Setup → Integrations → ChatGPT / Claude → Who can use it: tick the account and Save." };
+  const viewer = await viewerForUser(userId);
+  if (!viewer) return { ok: false, why: "The account this link belongs to no longer exists." };
+  const access = staffAccess(viewer);
+  if (access === "forbidden" || access === "signin") return { ok: false, why: "The account this link belongs to isn't on the CRM team any more." };
+  if (!usesAi(viewer)) return { ok: false, why: "The connector is for owners (super admins) only, and this account isn't one." };
+  return { ok: true, name: viewer.name || viewer.email || "you" };
+}
+
+export async function GET(request: Request, { params }: { params: Promise<{ key: string }> }) {
+  /* An MCP client asking for an event stream: not offered (every answer comes back on the POST). */
+  if ((request.headers.get("accept") ?? "").includes("text/event-stream")) return new NextResponse("Use POST (MCP Streamable HTTP).", { status: 405, headers: { Allow: "POST" } });
+  const r = await check((await params).key);
+  const text = r.ok ? `This connector link works. It acts as ${r.name}. Paste it into ChatGPT or Claude as the MCP server URL, with no authentication.` : `This connector link doesn't work: ${r.why}`;
+  return new NextResponse(text, { status: r.ok ? 200 : 401, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+}
+export async function DELETE() {
   return new NextResponse("Use POST (MCP Streamable HTTP).", { status: 405, headers: { Allow: "POST" } });
 }
-export const DELETE = GET;
 
 export async function POST(request: Request, { params }: { params: Promise<{ key: string }> }) {
   if (!isDatabaseConfigured()) return NextResponse.json(failure(null, -32603, "Not configured"), { status: 503 });
   const { key } = await params;
-  const userId = await userForConnectorKey(key);
-  const viewer = userId && (await mayUseConnector(userId)) ? await viewerForUser(userId) : null;
-  /* Nova Copilot is for the owners only (lib/crm/scope usesAi): anyone else's link stops working. */
-  if (!viewer || staffAccess(viewer) === "forbidden" || staffAccess(viewer) === "signin" || !usesAi(viewer)) {
-    return NextResponse.json(failure(null, -32001, "This connector link isn't valid any more. Make a new one in the CRM: Setup → Integrations → ChatGPT / Claude."), { status: 401 });
+  /* Nova Copilot is for the owners only (lib/crm/scope usesAi), and only those ticked under Who can use it. */
+  const ok = await check(key);
+  if (!ok.ok) {
+    console.warn("[mcp] refused:", ok.why.split(".")[0]);
+    return NextResponse.json(failure(null, -32001, ok.why), { status: 401 });
   }
+  const viewer = (await viewerForUser((await userForConnectorKey(key))!))!;
   let body: RpcRequest | RpcRequest[];
   try {
     body = (await request.json()) as RpcRequest | RpcRequest[];
