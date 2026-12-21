@@ -21,6 +21,8 @@ const SETTINGS = "payroll-settings";
 export type PayrollSettings = {
   /** Copied on every slip email (an accountant, HR). */
   cc?: string[];
+  /** Day of the month salaries are paid for the month before (default 7). */
+  payday?: number;
 };
 
 const parse = <T>(value: string): T | null => {
@@ -187,7 +189,14 @@ export function advanceBalance(advances: Advance[], slips: Slip[], employeeId: s
 
 /* --- Reimbursement claims, paid with the salary ------------------------------ */
 
-export type ClaimStatus = "pending" | "approved" | "rejected" | "paid";
+/**
+ * A claim's life (Genesis, 21 Dec 2026, as in Odoo): draft → pending
+ * (submitted) → approved → posted (awaiting payment) → paid; "changes" when
+ * the reviewer sends it back, "rejected" for good. Approved claims reimbursed
+ * through payroll go on the next slip; direct ones become a due to pay.
+ */
+export type ClaimStatus = "draft" | "pending" | "changes" | "approved" | "posted" | "rejected" | "paid";
+export type ClaimEvent = { at: string; by: string; byName?: string; action: string; text?: string };
 export type Claim = {
   id: string;
   employeeId: string;
@@ -204,6 +213,21 @@ export type Claim = {
   at: string;
   by?: string;
   decidedBy?: string;
+  /** Who paid: the employee (to reimburse) or the company (nothing to reimburse). Missing = employee. */
+  paidBy?: "employee" | "company";
+  /** How an employee is paid back: with salary (default) or directly. */
+  via?: "payroll" | "direct";
+  division?: string;
+  projectId?: string;
+  client?: string;
+  billable?: boolean;
+  /** The CRM user who filed it (no approving your own). */
+  byUserId?: string;
+  /** The due made for a direct reimbursement, or the expense booked for a company-paid one. */
+  dueId?: string;
+  expenseId?: string;
+  /** Comments and every step, oldest first. */
+  log?: ClaimEvent[];
 };
 const CLAIM = "payroll-claim:";
 

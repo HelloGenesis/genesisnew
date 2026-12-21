@@ -11,13 +11,12 @@ import { receiptUrl } from "@/lib/crm/receipts";
 import { requireStaff } from "@/lib/crm/session";
 
 import { addAdvanceAction, addClaimAction, decideClaim, deleteAdvanceAction, saveEmployeeAction } from "../../../../actions/payroll";
-import { MoneyTabs } from "../../../tabs";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Salary · person" };
 
 const BASE = "/admin/expenses/salaries";
-const CLAIM_TONE = { pending: "warn", approved: "info", rejected: "bad", paid: "good" } as const;
+const CLAIM_TONE = { draft: "muted", pending: "warn", changes: "warn", approved: "info", posted: "info", rejected: "bad", paid: "good" } as const;
 const CLAIM_KINDS = ["Travel", "Food", "Shoot expense", "Software", "Phone & internet", "Other"];
 
 /** One person: details and salary structure, the year so far, leave, advances, claims, revisions and every slip. */
@@ -45,7 +44,6 @@ export default async function PersonPage({ params, searchParams }: { params: Pro
         <Link href={BASE} className="crm-btn crm-btn-secondary crm-btn-sm">← Salary slips</Link>
         {p.active && <Link href={`${BASE}/${today.slice(0, 7)}/${id}`} className="crm-btn crm-btn-primary crm-btn-sm">{monthName(today.slice(0, 7))} slip</Link>}
       </PageHead>
-      <MoneyTabs active="salaries" />
       {note && <p className="rounded-lg border border-[var(--glass-border)] px-4 py-2 text-[0.875rem] text-bone">{note}</p>}
       <Stats
         items={[

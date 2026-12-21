@@ -11,7 +11,6 @@ import { advanceBalance, getEmployee, getRun, getSlip, listAdvances, listClaims,
 import { requireStaff } from "@/lib/crm/session";
 
 import { deleteSlipAction, emailSlipAction, saveSlipAction } from "../../../../actions/payroll";
-import { MoneyTabs } from "../../../tabs";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Salary slip" };
@@ -28,7 +27,7 @@ export default async function SlipPage({ params }: { params: Promise<{ month: st
   if (!employee) notFound();
   const adv = advanceBalance(advances, allSlips, person, month);
   /* Claims that can go on this slip: approved ones, and any already paid with it. */
-  const payable = claims.filter((c) => c.status === "approved" || (c.status === "paid" && c.month === month));
+  const payable = claims.filter((c) => c.via !== "direct" && c.paidBy !== "company" && (c.status === "approved" || (c.status === "paid" && c.month === month)));
   /* Not made yet: start from their structure, as "Make slips" would. */
   const slip: Slip = saved ?? {
     month,
@@ -58,7 +57,6 @@ export default async function SlipPage({ params }: { params: Promise<{ month: st
         <Link href={`${BASE}/person/${person}`} className="crm-btn crm-btn-secondary crm-btn-sm">{employee.name.split(" ")[0]}’s page</Link>
         {saved && <a href={`${BASE}/export?month=${month}&person=${person}`} download className="crm-btn crm-btn-primary crm-btn-sm">Export Excel</a>}
       </PageHead>
-      <MoneyTabs active="salaries" />
       {locked && (
         <p className="rounded-lg border border-[var(--brand-ink)]/50 px-4 py-2 text-[0.875rem] text-bone">
           {monthName(month)}’s payroll is {run.status === "paid" ? `paid (${run.paidOn})` : "approved"}, so this slip is locked. Reopen the month on <Link href={`${BASE}?month=${month}`} className="underline">Salary slips</Link> to change it.

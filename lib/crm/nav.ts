@@ -101,8 +101,10 @@ function allNav(viewer: Viewer, c: { unread?: number; inboxNew?: number; myTasks
       ? [
           {
             label: "Money",
-            create: [{ href: "/admin/invoices/new", label: "New invoice" }],
+            create: [{ href: "/admin/invoices/new", label: "New invoice" }, ...(finance && !viewer.workspaceId ? [{ href: "/admin/finance/expenses?add=1", label: "New expense claim" }, { href: "/admin/finance/payables?add=1", label: "New bill to pay" }] : [])],
             items: [
+              /* Cash, payroll, expenses, payables and receivables in one place (Genesis, 21 Dec 2026). */
+              ...(finance && !viewer.workspaceId ? [{ href: "/admin/finance", label: "Finance" }] : []),
               { href: "/admin/invoices", label: "Invoices" },
               ...(finance
                 ? [{ href: "/admin/billing", label: "Orders & subscriptions" }, { href: "/admin/payouts", label: "Commissions & payouts" }, { href: "/admin/expenses", label: "Expenses & salaries" }, { href: "/admin/expenses/subscriptions", label: "Our subscriptions" }, { href: "/admin/expenses/gst", label: "GST" }]

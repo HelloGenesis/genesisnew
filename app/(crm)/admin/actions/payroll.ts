@@ -162,7 +162,7 @@ export async function saveEmployeeAction(_: ActionState, form: FormData): Promis
 
 /** A new slip for a person and month, from their structure: their advance recovery and approved claims included. */
 async function freshSlip(e: Employee, month: string, actor: string): Promise<Slip> {
-  const [advances, slips, claims] = await Promise.all([listAdvances(e.id), listSlips(), listClaims({ employeeId: e.id, status: ["approved"] })]);
+  const [advances, slips, claims] = await Promise.all([listAdvances(e.id), listSlips(), listClaims({ employeeId: e.id, status: ["approved"] }).then((cs) => cs.filter((c) => c.via !== "direct" && c.paidBy !== "company"))]);
   return {
     month,
     employeeId: e.id,
@@ -214,7 +214,7 @@ export async function saveSlipAction(_: ActionState, form: FormData): Promise<Ac
   }
   /* Claims ticked to pay with this salary: approved ones, or ones already on it. */
   const ticked = form.getAll("claim").map(String);
-  const claims = (await listClaims({ employeeId })).filter((c) => ticked.includes(c.id) && (c.status === "approved" || (c.status === "paid" && c.month === month)));
+  const claims = (await listClaims({ employeeId })).filter((c) => ticked.includes(c.id) && c.via !== "direct" && c.paidBy !== "company" && (c.status === "approved" || (c.status === "paid" && c.month === month)));
   const working = String(form.get("workingDays") ?? "").trim();
   const paidOn = text(form, "paidOn", 10);
   const previous = await getSlip(month, employeeId);
