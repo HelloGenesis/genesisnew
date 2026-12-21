@@ -9,6 +9,8 @@ import { moneyReminders } from "./company";
 import { appUrl, deliverEmails, queueEmail, queueStaffEmail } from "./notify";
 import { trialReminders } from "./nova-trial";
 import { retryWebhookEvents } from "./orders";
+import { syncGstSheet } from "./gst-sheet";
+import { syncPayrollSheet } from "./payroll-sheet";
 import { mirrorCreators, syncSheets } from "./sheets";
 
 /**
@@ -34,6 +36,10 @@ export async function runAllJobs() {
   await step("emails", () => deliverEmails());
   await step("creators", () => mirrorCreators());
   await step("sheets", () => syncSheets());
+  /* The GST book's spreadsheet, rewritten only when a figure in it changed (lib/crm/gst-sheet). */
+  await step("gst", () => syncGstSheet());
+  /* The salary slips' spreadsheet, the same way (lib/crm/payroll-sheet). */
+  await step("salaries", () => syncPayrollSheet());
   return report;
 }
 

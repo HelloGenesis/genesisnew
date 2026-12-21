@@ -142,3 +142,101 @@ export function xlsxWithPicture(tabs: string[], pic: { png: Buffer; col: number;
     { name: "xl/media/logo.png", data: pic.png },
   ]);
 }
+
+/* --- Formatted sheets ------------------------------------------------------ */
+
+/**
+ * A SHEET LAID OUT LIKE AN ACCOUNTANT'S (Genesis, 21 Dec 2026: the GST
+ * summary "like this" CA workbook). Cells carry a style and, for totals, a
+ * live formula with its value cached, so the file opens right and stays
+ * right when someone edits a figure in Excel. The same grid is written to
+ * Google Sheets (lib/crm/gst-sheet), so the two never drift apart.
+ */
+export type XStyle =
+  | "title" | "sub" | "head" | "text" | "label" | "money" | "total" | "note"
+  /* The salary slip's: green banner, blue bands, bold keys, plain text, centred cells, rupees to the paisa. */
+  | "banner" | "band" | "key" | "plain" | "cell" | "rupee" | "rupeeBold";
+export type XCell = string | number | null | undefined | { v?: string | number; f?: string; s?: XStyle };
+export type XSheet = {
+  name: string;
+  rows: XCell[][];
+  /** Column widths, in characters. */
+  widths?: number[];
+  /** "A28:F28". */
+  merges?: string[];
+  /** Row heights in points, by 0-based row. */
+  heights?: Record<number, number>;
+};
+
+/* Fonts, fills and number formats, then each style as an xf on them; XF is each style's index. */
+const FONTS = ['<sz val="11"/><name val="Calibri"/>', '<b/><sz val="14"/><name val="Calibri"/>', '<sz val="11"/><color rgb="FF595959"/><name val="Calibri"/>', '<b/><sz val="11"/><name val="Calibri"/>', '<i/><sz val="10"/><color rgb="FF595959"/><name val="Calibri"/>'];
+const FILLS = ["FFDDEBF7", "FFF2F2F2", "FFD9EAD3", "FFCFE2F3"];
+const BORDER_THIN = 1;
+type Xf = { font?: number; fill?: number; border?: boolean; fmt?: number; align?: string };
+const XFS: Record<XStyle, Xf> = {
+  title: { font: 1 },
+  sub: { font: 2 },
+  head: { font: 3, fill: 2, border: true, align: '<alignment horizontal="center" vertical="center" wrapText="1"/>' },
+  text: { border: true, align: '<alignment vertical="center"/>' },
+  label: { font: 3, fill: 3, border: true, align: '<alignment vertical="center"/>' },
+  money: { fmt: 164, border: true, align: '<alignment vertical="center"/>' },
+  total: { font: 3, fill: 3, fmt: 164, border: true, align: '<alignment vertical="center"/>' },
+  note: { font: 4, align: '<alignment vertical="top" wrapText="1"/>' },
+  banner: { font: 3, fill: 4, border: true, align: '<alignment horizontal="center" vertical="center"/>' },
+  band: { font: 3, fill: 5, border: true, align: '<alignment horizontal="center" vertical="center"/>' },
+  key: { font: 3, align: '<alignment vertical="center"/>' },
+  plain: { align: '<alignment vertical="center"/>' },
+  cell: { border: true, align: '<alignment horizontal="center" vertical="center"/>' },
+  rupee: { fmt: 165, border: true, align: '<alignment horizontal="right" vertical="center"/>' },
+  rupeeBold: { font: 3, fill: 5, fmt: 165, border: true, align: '<alignment horizontal="right" vertical="center"/>' },
+};
+const STYLE_ORDER = Object.keys(XFS) as XStyle[];
+const XF = Object.fromEntries(STYLE_ORDER.map((k, i) => [k, i + 1])) as Record<XStyle, number>;
+
+const FORMATTED_STYLES = (() => {
+  const xf = (x: Xf) =>
+    `<xf numFmtId="${x.fmt ?? 0}" fontId="${x.font ?? 0}" fillId="${x.fill ?? 0}" borderId="${x.border ? BORDER_THIN : 0}" xfId="0"${x.fmt ? ' applyNumberFormat="1"' : ""}${x.font ? ' applyFont="1"' : ""}${x.fill ? ' applyFill="1"' : ""}${x.border ? ' applyBorder="1"' : ""}${x.align ? ` applyAlignment="1">${x.align}</xf>` : "/>"}`;
+  const fills = FILLS.map((rgb) => `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/><bgColor indexed="64"/></patternFill></fill>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="_ * #,##0_ ;_ * \\-#,##0_ ;_ * &quot;-&quot;??_ ;_ @_ "/><numFmt numFmtId="165" formatCode="&quot;₹&quot;#,##0.00"/></numFmts><fonts count="${FONTS.length}">${FONTS.map((f) => `<font>${f}</font>`).join("")}</fonts><fills count="${FILLS.length + 2}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills}</fills><borders count="2"><border/><border><left style="thin"><color rgb="FF808080"/></left><right style="thin"><color rgb="FF808080"/></right><top style="thin"><color rgb="FF808080"/></top><bottom style="thin"><color rgb="FF808080"/></bottom></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${STYLE_ORDER.length + 1}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${STYLE_ORDER.map((k) => xf(XFS[k])).join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+})();
+
+function formattedSheetXml(sheet: XSheet) {
+  const body = sheet.rows
+    .map((row, r) => {
+      const cells = row
+        .map((raw, c) => {
+          const ref = `${colName(c)}${r + 1}`;
+          const cell = raw !== null && typeof raw === "object" ? raw : { v: raw ?? undefined };
+          const s = cell.s ? ` s="${XF[cell.s]}"` : "";
+          if (cell.f) {
+            const cached = typeof cell.v === "number" && Number.isFinite(cell.v) ? `<v>${cell.v}</v>` : "";
+            return `<c r="${ref}"${s}><f>${esc(cell.f)}</f>${cached}</c>`;
+          }
+          if (typeof cell.v === "number" && Number.isFinite(cell.v)) return `<c r="${ref}"${s}><v>${cell.v}</v></c>`;
+          if (cell.v === undefined || cell.v === "") return s ? `<c r="${ref}"${s}/>` : "";
+          return `<c r="${ref}" t="inlineStr"${s}><is><t xml:space="preserve">${esc(String(cell.v))}</t></is></c>`;
+        })
+        .join("");
+      const ht = sheet.heights?.[r];
+      return `<row r="${r + 1}"${ht ? ` ht="${ht}" customHeight="1"` : ""}>${cells}</row>`;
+    })
+    .join("");
+  const cols = sheet.widths?.length ? `<cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` : "";
+  const merges = sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "";
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>${cols}<sheetData>${body}</sheetData>${merges}<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+}
+
+/** A workbook of formatted sheets (styles, merges, formulas with cached values). */
+export function xlsxFormatted(sheets: XSheet[]): Buffer {
+  const names = sheets.map((s, i) => esc(s.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || `Sheet${i + 1}`));
+  const n = sheets.map((_, i) => i + 1);
+  return zip([
+    { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${n.map((i) => `<Override PartName="/xl/worksheets/sheet${i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>` },
+    { name: "_rels/.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    /* fullCalcOnLoad: Excel recalculates the formulas on open, whatever was cached. */
+    { name: "xl/workbook.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${n.map((i) => `<sheet name="${names[i - 1]}" sheetId="${i}" r:id="rId${i}"/>`).join("")}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>` },
+    { name: "xl/_rels/workbook.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${n.map((i) => `<Relationship Id="rId${i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+    { name: "xl/styles.xml", data: FORMATTED_STYLES },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: formattedSheetXml(s) })),
+  ]);
+}

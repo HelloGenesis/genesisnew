@@ -65,26 +65,36 @@ export const SHEET_NAMES: Record<SheetTabKey, string> = {
 
 /** The dedicated spreadsheet for a kind, made and shared on first use. Null until the company account can create files. */
 export async function dedicatedSheet(tab: SheetTabKey): Promise<string | null> {
+  const made = await ownSpreadsheet(tab, SHEET_NAMES[tab], SHEET_NAMES[tab]);
+  if (made?.created) await backfill(tab);
+  return made?.id ?? null;
+}
+
+/**
+ * A spreadsheet of Genesis's own in the company Drive, "Genesis CRM · <name>",
+ * made on first use and shared like the others (the GST book uses this too,
+ * lib/crm/gst-sheet). Null until the company account can create files.
+ */
+export async function ownSpreadsheet(key: string, name: string, firstTab: string): Promise<{ id: string; created: boolean } | null> {
   const prisma = getPrisma();
-  const key = `sheet:${tab}`;
-  const known = await prisma.appSetting.findUnique({ where: { key } });
-  if (known) return known.value;
+  const settingKey = `sheet:${key}`;
+  const known = await prisma.appSetting.findUnique({ where: { key: settingKey } });
+  if (known) return { id: known.value, created: false };
   if (!(await companyConnection())) return null;
   const token = await companyToken();
   const created = await fetch("https://sheets.googleapis.com/v4/spreadsheets", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ properties: { title: `Genesis CRM · ${SHEET_NAMES[tab]}` }, sheets: [{ properties: { title: SHEET_NAMES[tab], gridProperties: { frozenRowCount: 1 } } }] }),
+    body: JSON.stringify({ properties: { title: `Genesis CRM · ${name}` }, sheets: [{ properties: { title: firstTab, gridProperties: { frozenRowCount: 1 } } }] }),
   }).then((r) => r.json() as Promise<{ spreadsheetId?: string; error?: { message?: string } }>);
-  if (!created.spreadsheetId) throw new Error(`Couldn't create the ${SHEET_NAMES[tab]} sheet: ${created.error?.message ?? "unknown"}`);
-  await prisma.appSetting.create({ data: { key, value: created.spreadsheetId } });
-  await shareDedicated(tab, created.spreadsheetId);
-  await backfill(tab);
-  return created.spreadsheetId;
+  if (!created.spreadsheetId) throw new Error(`Couldn't create the ${name} sheet: ${created.error?.message ?? "unknown"}`);
+  await prisma.appSetting.create({ data: { key: settingKey, value: created.spreadsheetId } });
+  await shareDedicated(key, created.spreadsheetId);
+  return { id: created.spreadsheetId, created: true };
 }
 
 /** The service account writes; super admins (Owners) can open and edit. Re-run when someone becomes a super admin. */
-async function shareDedicated(tab: SheetTabKey, id: string) {
+async function shareDedicated(tab: string, id: string) {
   const prisma = getPrisma();
   const sharedKey = `sheet-shared:${tab}`;
   const already = new Set((await prisma.appSetting.findUnique({ where: { key: sharedKey } }))?.value.split(",") ?? []);
@@ -128,7 +138,7 @@ async function backfill(tab: SheetTabKey) {
 }
 
 /** The sheet's link, for the "Open in Google Sheets" buttons. */
-export async function sheetUrl(tab: SheetTabKey) {
+export async function sheetUrl(tab: SheetTabKey | "gst" | "salaries") {
   const id = (await getPrisma().appSetting.findUnique({ where: { key: `sheet:${tab}` } }))?.value;
   return id ? `https://docs.google.com/spreadsheets/d/${id}/edit` : null;
 }

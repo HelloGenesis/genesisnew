@@ -1,12 +1,21 @@
+import { Download, ExternalLink } from "lucide-react";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+
 import { ActionForm } from "@/components/crm/action-form";
+import { GstBookView } from "@/components/crm/gst-book-view";
 import { Badge, Card, Field, PageHead, Select, Stats, Table } from "@/components/crm/ui";
 import { getPrisma } from "@/lib/db";
 import { date, money, todayIst } from "@/lib/crm/catalog";
-import { ensureGstFilings, GST_RETURNS, gstMonth } from "@/lib/crm/company";
+import { ensureGstFilings, GST_RETURNS } from "@/lib/crm/company";
+import { HEADS, monthLabel, monthLong, monthsBetween, sumHeads } from "@/lib/crm/gst-book";
+import { gstRows, gstSelection } from "@/lib/crm/gst-summary";
 import { SUPPLIER } from "@/lib/crm/invoices";
 import { requireStaff } from "@/lib/crm/session";
+import { sheetUrl } from "@/lib/crm/sheets";
 
 import { type GstProfile, saveGstProfile, updateGstFiling } from "../../actions/company";
+import { syncGstNow } from "../../actions/gst";
 import { MoneyTabs } from "../tabs";
 
 export const dynamic = "force-dynamic";
@@ -19,23 +28,42 @@ const STATUS = { PENDING: "Pending", FILED: "Filed", NOT_APPLICABLE: "Not applic
  * collected against the input credit on what was spent, month by month, and
  * every return with its due date and whether it is filed. Finance gets a
  * reminder five days before each one.
+ *
+ * The GST book (lib/crm/gst-book, Genesis 21 Dec 2026): the CA's summary
+ * month by month, for one month, a range or all of them, on screen, as
+ * Excel, and kept in a Google Sheet.
  */
-export default async function GstPage() {
-  await requireStaff("finance");
+export default async function GstPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const viewer = await requireStaff("finance");
+  /* Genesis's own GST; an agency's is /admin/gst. */
+  if (viewer.workspaceId) redirect("/admin/gst");
   await ensureGstFilings();
   const prisma = getPrisma();
   const today = todayIst();
-  const months = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 - i, 1)).toISOString().slice(0, 7));
-  const [filings, profileRow, summary] = await Promise.all([
+  const pick = await gstSelection(await searchParams);
+  const [filings, profileRow, summary, sheet] = await Promise.all([
     prisma.gstFiling.findMany({ orderBy: [{ dueDate: "desc" }, { returnType: "asc" }], take: 40 }),
     prisma.appSetting.findUnique({ where: { key: "gst-profile" } }),
-    Promise.all(months.map((m) => gstMonth(m))),
+    gstRows(pick.periods),
+    sheetUrl("gst"),
   ]);
   const profile: GstProfile = profileRow ? JSON.parse(profileRow.value) : {};
   const pending = filings.filter((f) => f.status === "PENDING");
   const overdue = pending.filter((f) => f.dueDate.toISOString().slice(0, 10) < today);
   const next = [...pending].sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime()).find((f) => f.dueDate.toISOString().slice(0, 10) >= today);
-  const last = summary[1];
+  /* Last month (the one being filed now), when it's in the book. */
+  const lastPeriod = monthsBetween(pick.every[0] ?? today.slice(0, 7), today.slice(0, 7)).at(-2);
+  const [last] = lastPeriod ? (summary.find((r) => r.period === lastPeriod) ? [summary.find((r) => r.period === lastPeriod)!] : await gstRows([lastPeriod])) : [];
+  const fyStart = Number(today.slice(5, 7)) >= 4 ? Number(today.slice(0, 4)) : Number(today.slice(0, 4)) - 1;
+  const first = pick.every[0] ?? today.slice(0, 7);
+  const thisFy = `from=${`${fyStart}-04` < first ? first : `${fyStart}-04`}&to=${today.slice(0, 7)}`;
+  const options = [...pick.every].reverse().map((p) => [p, monthLong(p)] as const);
+  const showing = pick.all ? "All months" : pick.periods.length === 1 ? monthLong(pick.periods[0]!) : `${monthLabel(pick.periods[0]!)} to ${monthLabel(pick.periods.at(-1)!)}`;
+  const chip = (href: string, label: string, on: boolean) => (
+    <Link key={label} href={href} className={`crm-btn crm-btn-sm ${on ? "crm-btn-primary" : "crm-btn-secondary"}`}>
+      {label}
+    </Link>
+  );
 
   return (
     <>
@@ -45,13 +73,56 @@ export default async function GstPage() {
         items={[
           { label: "Next return", value: next ? `${next.returnType} · ${date(next.dueDate)}` : "None due", hint: next ? `for ${next.period}` : undefined },
           { label: "Overdue returns", value: overdue.length, tone: overdue.length ? "bad" : undefined },
-          { label: `Output GST (${last.period})`, value: money(last.output), hint: `on ${money(last.collected)} collected` },
-          { label: `Net payable (${last.period})`, value: money(Math.max(0, last.net)), hint: `after ${money(last.input)} input credit` },
+          { label: last ? `Output GST, ${monthLabel(last.period)}` : "Output GST", value: last ? money(sumHeads(last.output)) : "—", hint: last ? `on ${money(last.taxable)} taxable` : undefined },
+          { label: last ? `Balance payable, ${monthLabel(last.period)}` : "Balance payable", value: last ? money(Math.max(0, HEADS.reduce((n, h) => n + last.ret[h].balance, 0))) : "—", hint: last ? `after ${money(sumHeads(last.input))} input credit` : undefined },
         ]}
       />
 
+      <Card title="GST summary" fold={false}>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {chip("/admin/expenses/gst?all=1", "All months", pick.all)}
+            {chip(`/admin/expenses/gst?${thisFy}`, "This financial year", pick.query === thisFy)}
+            {lastPeriod && chip(`/admin/expenses/gst?month=${lastPeriod}`, "Last month", pick.query === `month=${lastPeriod}`)}
+            {chip(`/admin/expenses/gst?month=${today.slice(0, 7)}`, "This month", pick.query === `month=${today.slice(0, 7)}`)}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <form method="get" action="/admin/expenses/gst" className="flex flex-wrap items-end gap-2">
+              <Field label="One month"><Select name="month" required options={options} defaultValue={pick.periods.length === 1 ? pick.periods[0] : options[0]?.[0]} /></Field>
+              <button className="crm-btn crm-btn-sm crm-btn-secondary">Show</button>
+            </form>
+            <form method="get" action="/admin/expenses/gst" className="flex flex-wrap items-end gap-2">
+              <Field label="From"><Select name="from" required options={[...options].reverse()} defaultValue={pick.periods[0]} /></Field>
+              <Field label="To"><Select name="to" required options={options} defaultValue={pick.periods.at(-1)} /></Field>
+              <button className="crm-btn crm-btn-sm crm-btn-secondary">Show months</button>
+            </form>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--crm-line)] pt-4">
+            <p className="mr-auto text-[0.9375rem] font-semibold text-bone">{showing}</p>
+            <a href={`/admin/expenses/gst/export?${pick.query}`} download className="crm-btn crm-btn-sm crm-btn-primary">
+              <Download className="size-4" aria-hidden /> Export Excel
+            </a>
+            {!pick.all && (
+              <a href={`/admin/expenses/gst/export?${"all=1"}`} download className="crm-btn crm-btn-sm crm-btn-secondary">
+                <Download className="size-4" aria-hidden /> Export all months
+              </a>
+            )}
+            {sheet ? (
+              <a href={sheet} target="_blank" rel="noopener noreferrer" className="crm-btn crm-btn-sm crm-btn-secondary">
+                <ExternalLink className="size-4" aria-hidden /> Google Sheet
+              </a>
+            ) : null}
+            <ActionForm action={syncGstNow} submit={sheet ? "Update sheet now" : "Make the Google Sheet"} tone="secondary" inline />
+          </div>
+          {summary.length ? <GstBookView rows={summary} /> : <p className="text-ash">No months to show.</p>}
+          <p className="text-[0.8125rem] text-faint">
+            The Google Sheet &ldquo;Genesis CRM · GST&rdquo; follows these figures within a minute of any change, for every month. Open a month to see its return or enter the CA&apos;s figures.
+          </p>
+        </div>
+      </Card>
       <div className="grid gap-6 xl:grid-cols-[1fr_24rem]">
         <div className="space-y-6">
+
           <Card title="Returns">
             <Table head={["Return", "Period", "Due", "Status", ""]}>
               {filings.map((f) => {
@@ -83,22 +154,6 @@ export default async function GstPage() {
                 );
               })}
             </Table>
-          </Card>
-
-          <Card title="GST month by month">
-            <Table head={["Month", "Collected", "Output GST", "Input credit", "Net payable", "Spent"]}>
-              {summary.map((m) => (
-                <tr key={m.period}>
-                  <td className="text-bone">{m.period}</td>
-                  <td>{money(m.collected)}</td>
-                  <td>{money(m.output)}</td>
-                  <td>{money(m.input)}</td>
-                  <td className={m.net > 0 ? "text-bone" : ""}>{m.net >= 0 ? money(m.net) : `Credit ${money(-m.net)}`}</td>
-                  <td>{money(m.spent)}</td>
-                </tr>
-              ))}
-            </Table>
-            <p className="mt-3 text-[0.8125rem] text-faint">Output GST is worked out from payments received (each order&apos;s own tax, or 18% included where there is no order). Input credit is the GST entered on expenses. A guide for the CA, not the return itself.</p>
           </Card>
         </div>
 

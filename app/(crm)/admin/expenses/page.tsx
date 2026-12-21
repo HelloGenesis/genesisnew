@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { ActionForm } from "@/components/crm/action-form";
 import { AddPanel, Card, Empty, Field, PageHead, Select, Stats, Table } from "@/components/crm/ui";
 import { getPrisma } from "@/lib/db";
@@ -81,6 +83,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
             </div>
             <Field label="One person a line" hint="Name: amount. Each becomes its own salary row."><textarea name="lines" required className="crm-input !min-h-28" placeholder={"Tanvi: 85000\nGaurav: 70000"} /></Field>
           </ActionForm>
+          <p className="mt-4 border-t border-[var(--glass-border)] pt-4 text-[0.875rem] text-ash">
+            For slips with the salary structure (Basic, HRA, Conveyance…), half days and absences, use{" "}
+            <Link href="/admin/expenses/salaries" className="text-bone underline">Salary slips</Link>. Each slip adds its net pay here by itself.
+          </p>
         </AddPanel>
       </div>
 
