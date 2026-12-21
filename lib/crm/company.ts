@@ -16,7 +16,7 @@ export const EXPENSE_CATEGORY: Record<string, string> = {
   SALARY: "Salaries",
   FREELANCER: "Freelancers & crew",
   SOFTWARE: "Software & subscriptions",
-  RENT: "Rent & office",
+  RENT: "Office rent & rentals",
   UTILITIES: "Utilities & internet",
   MARKETING: "Marketing & ads",
   PRODUCTION: "Production costs",
@@ -26,6 +26,9 @@ export const EXPENSE_CATEGORY: Record<string, string> = {
   TAXES: "Taxes & government fees",
   OTHER: "Other",
 };
+
+/** What the "Office rent & rentals" tab records, as the start of each rent expense's description. */
+export const RENTAL_KINDS = ["Office rent", "Equipment rental", "Venue rental", "Vehicle rental", "Other rental"] as const;
 
 export const BILLING_CYCLE: Record<string, { label: string; months: number }> = {
   MONTHLY: { label: "Monthly", months: 1 },
@@ -80,26 +83,6 @@ export async function ensureGstFilings() {
   const fyStart = today.getUTCMonth() >= 3 ? today.getUTCFullYear() - 1 : today.getUTCFullYear() - 2;
   rows.push({ returnType: "GSTR-9", period: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, "0")}`, dueDate: utc(fyStart + 1, 11, 31) });
   await prisma.gstFiling.createMany({ data: rows, skipDuplicates: true });
-}
-
-/**
- * The month's GST in and out. Output is the GST inside what was collected
- * (each payment's share of its order's tax, or 18/118 where there is no
- * order); input is the GST on the month's recorded expenses.
- */
-export async function gstMonth(period: string) {
-  const [y, m] = period.split("-").map(Number);
-  const from = utc(y, m - 1, 1);
-  const to = utc(y, m, 1);
-  const prisma = getPrisma();
-  const [payments, expenses] = await Promise.all([
-    prisma.payment.findMany({ where: { status: "CAPTURED", paidAt: { gte: from, lt: to } }, select: { amountPaise: true, order: { select: { taxPaise: true, totalPaise: true } } } }),
-    prisma.expense.aggregate({ where: { date: { gte: from, lt: to } }, _sum: { gstPaise: true, amountPaise: true } }),
-  ]);
-  const collected = payments.reduce((s, p) => s + p.amountPaise, 0);
-  const output = payments.reduce((s, p) => s + (p.order && p.order.totalPaise > 0 ? Math.round((p.amountPaise * p.order.taxPaise) / p.order.totalPaise) : Math.round((p.amountPaise * 18) / 118)), 0);
-  const input = expenses._sum.gstPaise ?? 0;
-  return { period, collected, output, input, net: output - input, spent: expenses._sum.amountPaise ?? 0 };
 }
 
 /* --- Reminders ------------------------------------------------------------- */

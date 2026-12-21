@@ -7,7 +7,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { getPrisma } from "@/lib/db";
 import type { BillingCycle, Division, ExpenseCategory, GstReturnStatus } from "@/lib/generated/prisma/enums";
 import { DIVISIONS, toPaise } from "@/lib/crm/catalog";
-import { BILLING_CYCLE, EXPENSE_CATEGORY, nextCycle } from "@/lib/crm/company";
+import { BILLING_CYCLE, EXPENSE_CATEGORY, RENTAL_KINDS, nextCycle } from "@/lib/crm/company";
 import { type ActionState, day, fail, links, ok, text } from "@/lib/crm/form-state";
 import { requireStaff } from "@/lib/crm/session";
 
@@ -20,7 +20,10 @@ export async function addExpense(_: ActionState, form: FormData): Promise<Action
   const viewer = await requireStaff("finance");
   const category = text(form, "category");
   const amount = toPaise(form.get("amount"));
-  const description = text(form, "description", 200);
+  /* The rent tab's kind ("Office rent", "Equipment rental"…) leads the description. */
+  const kind = RENTAL_KINDS.find((k) => k === text(form, "kind"));
+  const what = text(form, "description", 200);
+  const description = kind ? `${kind}${what ? ` · ${what}` : ""}`.slice(0, 200) : what;
   if (!category || !(category in EXPENSE_CATEGORY)) return fail("Choose a category.");
   if (!amount) return fail("Enter the amount.");
   if (!description) return fail("Say what it was for.");
@@ -40,6 +43,27 @@ export async function addExpense(_: ActionState, form: FormData): Promise<Action
   });
   done();
   return ok("Expense recorded.");
+}
+
+/** Last month's office rent again, dated this month (same amount, landlord and GST). */
+export async function repeatOfficeRent(_: ActionState, form: FormData): Promise<ActionState> {
+  const viewer = await requireStaff("finance");
+  const month = text(form, "month", 7);
+  if (!month || !/^\d{4}-\d{2}$/.test(month)) return fail("Choose a month.");
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const from = new Date(Date.UTC(y, m - 1, 1));
+  const prisma = getPrisma();
+  const office = { category: "RENT" as const, description: { startsWith: "Office rent" } };
+  const already = await prisma.expense.count({ where: { ...office, date: { gte: from, lt: new Date(Date.UTC(y, m, 1)) } } });
+  if (already) return fail("This month's office rent is already in.");
+  const last = await prisma.expense.findMany({ where: { ...office, date: { gte: new Date(Date.UTC(y, m - 2, 1)), lt: from } } });
+  if (!last.length) return fail("No office rent last month to copy. Add it once below.");
+  const label = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }).format(from);
+  await prisma.expense.createMany({
+    data: last.map((r) => ({ date: new Date(Date.UTC(y, m - 1, Math.min(r.date.getUTCDate(), 28))), category: "RENT" as const, description: r.description.replace(/ · [A-Z][a-z]+ \d{4}$/, ""), payee: r.payee, amountPaise: r.amountPaise, gstPaise: r.gstPaise, paidVia: r.paidVia, notes: `Repeated from last month for ${label}.`, createdById: viewer.id })),
+  });
+  done();
+  return ok(`Office rent added for ${label}.`);
 }
 
 /** A month's salaries in one go: one row per person, from "Name: amount" lines. */

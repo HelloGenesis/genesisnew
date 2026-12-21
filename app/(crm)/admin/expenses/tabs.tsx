@@ -1,9 +1,11 @@
 import Link from "next/link";
 
-/** Expenses, subscriptions and GST: one section, three tabs. */
-export function MoneyTabs({ active }: { active: "expenses" | "subscriptions" | "gst" }) {
+/** Expenses, salary slips, rent, subscriptions and GST: one section, five tabs. */
+export function MoneyTabs({ active }: { active: "expenses" | "salaries" | "rent" | "subscriptions" | "gst" }) {
   const tabs = [
     ["expenses", "/admin/expenses", "Expenses & salaries"],
+    ["salaries", "/admin/expenses/salaries", "Salary slips"],
+    ["rent", "/admin/expenses/rent", "Office rent & rentals"],
     ["subscriptions", "/admin/expenses/subscriptions", "Our subscriptions"],
     ["gst", "/admin/expenses/gst", "GST"],
   ] as const;
