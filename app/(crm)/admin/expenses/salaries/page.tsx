@@ -68,6 +68,7 @@ export default async function SalariesPage({ searchParams }: { searchParams: Pro
         {slips.length > 0 && <a href={`${BASE}/export?month=${month}`} download className="crm-btn crm-btn-primary crm-btn-sm">Export {monthName(month)} (Excel)</a>}
         {allSlips.length > 0 && <a href={`${BASE}/export?all=1`} download className="crm-btn crm-btn-secondary crm-btn-sm">Export all months</a>}
         {sheet && <a href={sheet} target="_blank" rel="noreferrer" className="crm-btn crm-btn-secondary crm-btn-sm">Google Sheet ↗</a>}
+        <Link href={`${BASE}/import`} className="crm-btn crm-btn-secondary crm-btn-sm">Import past salaries</Link>
       </PageHead>
       <MoneyTabs active="salaries" />
       <Stats
