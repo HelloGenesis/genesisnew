@@ -1,4 +1,4 @@
-import { COMPANY, DEFAULT_HEADS, type Line, type Slip, monthName, rupeesInWords, slipFigures } from "@/lib/crm/payroll";
+import { COMPANY, DEFAULT_HEADS, ESI_GROSS_LIMIT, type Line, type Slip, type Statutory, monthName, rupeesInWords, slipFigures } from "@/lib/crm/payroll";
 
 /**
  * A salary slip on screen, laid out as Genesis's own sheet, with the per-day
@@ -15,7 +15,8 @@ const band = `${cell} bg-[#cfe2f3] font-semibold text-[#111] text-center`;
 
 export function SalarySlipView({ slip }: { slip: Slip }) {
   const f = slipFigures(slip);
-  const rows = Math.max(slip.earnings.length, f.deductions.length, 1);
+  const earnings = f.earningsLines;
+  const rows = Math.max(earnings.length, f.deductions.length, 1);
   return (
     <div className="overflow-x-auto">
       <div className="min-w-[44rem] rounded-lg bg-white p-1 text-[0.875rem] text-[#111]">
@@ -26,6 +27,8 @@ export function SalarySlipView({ slip }: { slip: Slip }) {
           <dt className="font-semibold">Designation :</dt><dd>{slip.person.designation || "—"}</dd>
           <dt className="font-semibold">Location :</dt><dd>{slip.person.location || "—"}</dd>
           <dt className="font-semibold">Joining Date :</dt><dd>{joined(slip.person.joiningDate)}</dd>
+          {slip.person.pan && (<><dt className="font-semibold">PAN :</dt><dd>{slip.person.pan}</dd></>)}
+          {slip.person.uan && (<><dt className="font-semibold">UAN :</dt><dd>{slip.person.uan}</dd></>)}
         </dl>
         <table className="w-full border-collapse">
           <thead>
@@ -34,7 +37,7 @@ export function SalarySlipView({ slip }: { slip: Slip }) {
           </thead>
           <tbody>
             {Array.from({ length: rows }, (_, i) => {
-              const e: Line | undefined = slip.earnings[i];
+              const e: Line | undefined = earnings[i];
               const d: Line | undefined = f.deductions[i];
               return (
                 <tr key={i}>
@@ -49,7 +52,7 @@ export function SalarySlipView({ slip }: { slip: Slip }) {
             })}
             <tr>
               <td colSpan={2} className={band}>Total</td>
-              <td className={`${band} !text-right tabular-nums`}>{inr(f.gross, 0)}</td>
+              <td className={`${band} !text-right tabular-nums`}>{inr(f.totalEarnings, 0)}</td>
               <td colSpan={2} className={band}>Total</td>
               <td className={`${band} !text-right tabular-nums`}>{inr(f.totalDeductions)}</td>
             </tr>
@@ -86,7 +89,12 @@ export function SlipWorking({ slip }: { slip: Slip }) {
         <dt className="text-ash">Per half day for {f.days} days</dt><dd className="text-right text-bone">{exact(f.perHalfDay)}</dd>
         {slip.halfDays > 0 && (<><dt className="text-ash">Half days: {slip.halfDays} × {exact(f.perHalfDay)}</dt><dd className="text-right text-bone">{inr(f.halfDayCut)}</dd></>)}
         {slip.absences > 0 && (<><dt className="text-ash">Absences: {slip.absences} × {exact(f.perDay)}</dt><dd className="text-right text-bone">{inr(f.absenceCut)}</dd></>)}
-        <dt className="text-ash">Gross − deductions, to the rupee</dt><dd className="text-right font-semibold text-bone">{inr(f.net, 0)}</dd>
+        {f.pf > 0 && (<><dt className="text-ash">PF: 12% of Basic earned{slip.statutory?.pfCap === false ? "" : " (at most ₹15,000)"}</dt><dd className="text-right text-bone">{inr(f.pf)}</dd></>)}
+        {f.esi > 0 && (<><dt className="text-ash">ESI: 0.75% of {inr(f.earnedGross)}</dt><dd className="text-right text-bone">{inr(f.esi)}</dd></>)}
+        {slip.statutory?.esi && f.gross > ESI_GROSS_LIMIT && (<><dt className="text-ash">ESI: gross is over ₹21,000, so none</dt><dd className="text-right text-bone">—</dd></>)}
+        {f.reimbursed > 0 && (<><dt className="text-ash">Reimbursements (outside the gross)</dt><dd className="text-right text-bone">+{inr(f.reimbursed)}</dd></>)}
+        <dt className="text-ash">Earnings − deductions, to the rupee</dt><dd className="text-right font-semibold text-bone">{inr(f.net, 0)}</dd>
+        {(f.employerPf > 0 || f.employerEsi > 0) && (<><dt className="text-ash">Genesis also pays: PF {inr(f.employerPf, 0)}{f.employerEsi ? `, ESI ${inr(f.employerEsi, 0)}` : ""}</dt><dd className="text-right text-bone">Cost {inr(f.cost, 0)}</dd></>)}
       </dl>
     </div>
   );
@@ -119,6 +127,27 @@ export function EarningsFields({ lines }: { lines: Line[] }) {
           </div>
         ))}
       </div>
+    </fieldset>
+  );
+}
+
+/** PF, ESI, professional tax and TDS: on a person (their default) or on one slip. */
+export function StatutoryFields({ value }: { value?: Statutory }) {
+  const v = value ?? {};
+  const box = "flex items-center gap-2 text-[0.875rem] text-bone";
+  return (
+    <fieldset className="space-y-2">
+      <legend className="crm-label">Statutory deductions</legend>
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        <label className={box}><input type="checkbox" name="pf" defaultChecked={Boolean(v.pf)} /> PF (12% of Basic)</label>
+        <label className={box}><input type="checkbox" name="pfFull" defaultChecked={v.pfCap === false} /> PF on full Basic (no ₹15,000 cap)</label>
+        <label className={box}><input type="checkbox" name="esi" defaultChecked={Boolean(v.esi)} /> ESI (gross up to ₹21,000)</label>
+        <label className={box}><input type="checkbox" name="pt" defaultChecked={Boolean(v.pt)} /> Professional tax (Maharashtra)</label>
+      </div>
+      <label className="block max-w-[14rem]">
+        <span className="mb-1 block text-[0.75rem] text-ash">TDS a month (₹)</span>
+        <input name="tds" defaultValue={v.tds ? String(v.tds / 100) : ""} inputMode="decimal" className="crm-input" placeholder="0" />
+      </label>
     </fieldset>
   );
 }

@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type Slip, monthWorkbook, payrollBook, rupeesInWords, slipFigures, slipSheet } from "../lib/crm/payroll";
+import { type Slip, financialYear, monthWorkbook, payrollBook, professionalTax, rupeesInWords, slipFigures, slipSheet } from "../lib/crm/payroll";
 import { xlsxFormatted } from "../lib/xlsx";
 
 const rs = (n: number) => Math.round(n * 100);
@@ -73,4 +73,45 @@ test("a month's workbook: Summary, then one tab per person", () => {
   assert.deepEqual(book.map((s) => s.name), ["Summary", "Ayaan Shaikh", "Tanvi Rao"]);
   const file = xlsxFormatted(book);
   assert.equal(file.subarray(0, 2).toString(), "PK");
+});
+
+test("PF on the Basic earned, capped at ₹15,000; the employer pays the same", () => {
+  const full = slipFigures({ ...october, halfDays: 0, absences: 0, earnings: [{ head: "Basic", amount: rs(20000) }, { head: "HRA", amount: rs(8000) }], statutory: { pf: true } });
+  assert.equal(full.pf, rs(1800));
+  assert.equal(full.employerPf, rs(1800));
+  const uncapped = slipFigures({ ...october, halfDays: 0, absences: 0, earnings: [{ head: "Basic", amount: rs(20000) }], statutory: { pf: true, pfCap: false } });
+  assert.equal(uncapped.pf, rs(2400));
+  /* October's 12 absences and 3 half days: Basic earned is 13,000 × 9,032.26/16,000. */
+  assert.equal(slipFigures({ ...october, statutory: { pf: true } }).pf, rs(881));
+});
+
+test("ESI only up to ₹21,000 gross, rounded up; employer 3.25%", () => {
+  const f = slipFigures({ ...october, halfDays: 0, absences: 0, statutory: { esi: true } });
+  assert.equal(f.esi, rs(120));
+  assert.equal(f.employerEsi, rs(520));
+  const over = slipFigures({ ...october, halfDays: 0, absences: 0, earnings: [{ head: "Basic", amount: rs(22000) }], statutory: { esi: true } });
+  assert.equal(over.esi, 0);
+});
+
+test("Maharashtra professional tax", () => {
+  assert.equal(professionalTax(rs(7500), "M", "2026-10"), 0);
+  assert.equal(professionalTax(rs(9000), "M", "2026-10"), rs(175));
+  assert.equal(professionalTax(rs(16000), "M", "2026-10"), rs(200));
+  assert.equal(professionalTax(rs(16000), "M", "2027-02"), rs(300));
+  assert.equal(professionalTax(rs(24000), "F", "2026-10"), 0);
+  assert.equal(professionalTax(rs(30000), "F", "2026-10"), rs(200));
+});
+
+test("advance recovery and reimbursements: net = earnings + claims − deductions", () => {
+  const f = slipFigures({ ...october, halfDays: 0, absences: 0, advance: rs(2000), reimbursements: [{ head: "Cab to shoot", amount: rs(650) }], statutory: { pt: true, tds: rs(500), sex: "M" } });
+  assert.equal(f.gross, rs(16000));
+  assert.equal(f.totalEarnings, rs(16650));
+  assert.deepEqual(f.deductions.map((d) => d.head), ["Professional Tax", "TDS", "Advance recovery"]);
+  assert.equal(f.net, rs(16650 - 200 - 500 - 2000));
+  assert.equal(f.cost, rs(16650));
+});
+
+test("financial year", () => {
+  assert.deepEqual(financialYear("2026-10"), { from: "2026-04", to: "2027-03", label: "FY 2026-27" });
+  assert.equal(financialYear("2027-02").from, "2026-04");
 });

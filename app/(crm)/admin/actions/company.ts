@@ -8,6 +8,7 @@ import { getPrisma } from "@/lib/db";
 import type { BillingCycle, Division, ExpenseCategory, GstReturnStatus } from "@/lib/generated/prisma/enums";
 import { DIVISIONS, toPaise } from "@/lib/crm/catalog";
 import { BILLING_CYCLE, EXPENSE_CATEGORY, RENTAL_KINDS, nextCycle } from "@/lib/crm/company";
+import { saveRecurring } from "@/lib/crm/expense-plans";
 import { type ActionState, day, fail, links, ok, text } from "@/lib/crm/form-state";
 import { requireStaff } from "@/lib/crm/session";
 
@@ -27,9 +28,10 @@ export async function addExpense(_: ActionState, form: FormData): Promise<Action
   if (!category || !(category in EXPENSE_CATEGORY)) return fail("Choose a category.");
   if (!amount) return fail("Enter the amount.");
   if (!description) return fail("Say what it was for.");
-  await getPrisma().expense.create({
+  const date = day(form, "date") ?? new Date();
+  const created = await getPrisma().expense.create({
     data: {
-      date: day(form, "date") ?? new Date(),
+      date,
       category: category as ExpenseCategory,
       description,
       payee: text(form, "payee", 120),
@@ -41,8 +43,12 @@ export async function addExpense(_: ActionState, form: FormData): Promise<Action
       createdById: viewer.id,
     },
   });
+  /* "Every month": keep it as a recurring expense, already added for this month. */
+  if (form.get("repeat") === "on") {
+    await saveRecurring({ category, description, payee: text(form, "payee", 120) ?? undefined, amount, gst: created.gstPaise, paidVia: text(form, "paidVia", 60) ?? undefined, day: date.getUTCDate(), active: true, added: { [date.toISOString().slice(0, 7)]: created.id } });
+  }
   done();
-  return ok("Expense recorded.");
+  return ok(form.get("repeat") === "on" ? "Expense recorded. It'll show as due each month." : "Expense recorded.");
 }
 
 /** Last month's office rent again, dated this month (same amount, landlord and GST). */
