@@ -1955,3 +1955,120 @@ model SiteEvent {
   @@index([at])
   @@map("site_events")
 }
+
+// --- Finance: cash, what's owed and what's coming in --------------------------
+
+/// The business a figure belongs to (Genesis, 21 Dec 2026). Reporting only: not a legal entity or a bank account. SHARED = cash or costs no one business owns.
+enum BizDivision {
+  MEDIA
+  ESTATE
+  COWORKING
+  BOUNCE_TOWN
+  SHARED
+}
+
+enum FinanceAccountKind {
+  BANK
+  CASH
+  UPI
+  CARD
+}
+
+/// Where the money sits: a bank account, petty cash… Cash = opening balance + settled entries since the opening date.
+model FinanceAccount {
+  id           String             @id @default(cuid())
+  name         String
+  kind         FinanceAccountKind @default(BANK)
+  /// Who it belongs to for reporting; SHARED is counted once, labelled shared.
+  division     BizDivision        @default(SHARED)
+  /// Last 4 digits only, never the full number.
+  last4        String?
+  openingPaise Int                @default(0) @map("opening_paise")
+  openingDate  DateTime           @map("opening_date") @db.Date
+  archived     Boolean            @default(false)
+  /// The demo book (fictional figures, resettable); never mixed with the real one.
+  sandbox      Boolean            @default(false)
+  createdById  String?            @map("created_by_id")
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  entries      FinanceEntry[]
+
+  @@map("crm_finance_accounts")
+}
+
+enum FinanceDirection {
+  IN
+  OUT
+}
+
+enum FinanceDueStatus {
+  OPEN
+  PARTIAL
+  PAID
+  CANCELLED
+}
+
+/// Money that actually moved, settled. A transfer is two entries sharing transferId (they cancel out consolidated). A reversal is a new entry pointing at the one it undoes; nothing is edited silently.
+model FinanceEntry {
+  id             String           @id @default(cuid())
+  accountId      String           @map("account_id")
+  account        FinanceAccount   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  date           DateTime         @db.Date
+  direction      FinanceDirection
+  amountPaise    Int              @map("amount_paise")
+  division       BizDivision      @default(SHARED)
+  /// SALARY, RENT, CREATOR, VENDOR, SOFTWARE, CLIENT, CLAIM, DEPOSIT, TRANSFER, OTHER.
+  kind           String
+  counterparty   String?
+  method         String?
+  reference      String?
+  note           String?
+  dueId          String?          @map("due_id")
+  due            FinanceDue?      @relation(fields: [dueId], references: [id], onDelete: SetNull)
+  transferId     String?          @map("transfer_id")
+  reversalOfId   String?          @unique @map("reversal_of_id")
+  /// One per form submit, so a refresh or double click can't post twice.
+  idempotencyKey String?          @unique @map("idempotency_key")
+  sandbox        Boolean          @default(false)
+  createdById    String?          @map("created_by_id")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  @@index([accountId, date])
+  @@index([dueId])
+  @@index([date])
+  @@map("crm_finance_entries")
+}
+
+/// Something to pay (PAY) or to collect (RECEIVE) by a date: a salary, rent, a bill, a renewal, a client invoice. Made once per source (sourceType + sourceId), so syncing again never doubles it. Paid = the entries against it.
+model FinanceDue {
+  id             String           @id @default(cuid())
+  direction      FinanceDirection
+  /// Same kinds as FinanceEntry.
+  kind           String
+  title          String
+  counterparty   String?
+  division       BizDivision      @default(SHARED)
+  dueDate        DateTime         @map("due_date") @db.Date
+  /// When a client is actually expected to pay (receivables); null = not promised.
+  expectedDate   DateTime?        @map("expected_date") @db.Date
+  amountPaise    Int              @map("amount_paise")
+  status         FinanceDueStatus @default(OPEN)
+  /// "slip" (2026-12:<employee>), "invoice", "vendor-invoice", "subscription", "recurring", "claim", "manual".
+  sourceType     String           @map("source_type")
+  sourceId       String           @map("source_id")
+  /// Refundable deposits are kept apart from operating costs.
+  refundable     Boolean          @default(false)
+  projectId      String?          @map("project_id")
+  note           String?
+  sandbox        Boolean          @default(false)
+  createdById    String?          @map("created_by_id")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  entries        FinanceEntry[]
+
+  @@unique([sourceType, sourceId])
+  @@index([status, dueDate])
+  @@map("crm_finance_dues")
+}

@@ -16,8 +16,13 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(request: Request) {
   const viewer = await getViewer();
-  if (staffAccess(viewer) !== "granted" || !can(viewer, "finance") || viewer!.workspaceId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (staffAccess(viewer) !== "granted" || viewer!.workspaceId) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const form = await request.formData();
+  /* Finance attaches to anything; anyone else only to their own claim while it's still with them (Genesis, 21 Dec 2026). */
+  if (!can(viewer, "finance")) {
+    const own = await getClaim(String(form.get("claimId") ?? ""));
+    if (!own || own.byUserId !== viewer!.id || !["draft", "changes", "pending"].includes(own.status)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
   const file = form.get("file");
   const back = String(form.get("back") ?? "/admin/expenses");
   const go = (note: string) => NextResponse.redirect(new URL(`${back.startsWith("/admin/") ? back : "/admin/expenses"}${back.includes("?") ? "&" : "?"}note=${encodeURIComponent(note)}`, request.url), 303);
@@ -34,7 +39,7 @@ export async function POST(request: Request) {
     } else if (claimId) {
       const claim = await getClaim(claimId);
       if (!claim) return go("That claim is gone.");
-      await saveClaim({ ...claim, receipt: await storeReceipt(file, claim.date.slice(0, 7) || todayIst().slice(0, 7)) });
+      await saveClaim({ ...claim, receipt: await storeReceipt(file, claim.date.slice(0, 7) || todayIst().slice(0, 7)), log: [...(claim.log ?? []), { at: new Date().toISOString(), by: viewer!.id, byName: viewer!.name ?? undefined, action: "receipt" }] });
     } else return go("Nothing to attach it to.");
   } catch (error) {
     return go(`Couldn't keep the receipt: ${String((error as Error).message).slice(0, 120)}`);

@@ -10,7 +10,6 @@ import { existingExpenseKeys, existingSlips, importDraft, lastImport, matchPeopl
 import { requireStaff } from "@/lib/crm/session";
 
 import { confirmPayrollImport, discardPayrollImport, uploadPayrollImport } from "../../../actions/payroll-import";
-import { MoneyTabs } from "../../tabs";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Import past salaries" };
@@ -42,7 +41,6 @@ export default async function ImportPage() {
       <PageHead kicker="Money" title="Import past salaries" sub="People, their slips month by month and other spend, from a prepared file.">
         <Link href={BASE} className="crm-btn crm-btn-secondary crm-btn-sm">← Salary slips</Link>
       </PageHead>
-      <MoneyTabs active="salaries" />
 
       {!draft && (
         <Card title="Upload the file" fold={false}>
