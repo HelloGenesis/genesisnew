@@ -355,6 +355,13 @@ export async function labFolderId(area: "Avatar photos" | "Creations", ownerId: 
   return folder(ownerName, part, `lab:${area}:${ownerId}`);
 }
 
+/** Genesis CRM / Receipts / 2026-12: bills for expenses and reimbursement claims (lib/crm/receipts). */
+export async function receiptsFolderId(month: string) {
+  const root = await folder(ROOT_NAME, null, "root");
+  const receipts = await folder("Receipts", root, "receipts");
+  return folder(month, receipts, `receipts:${month}`);
+}
+
 /** Marks a Drive file as a proposal image (the only files /api/crm/images will serve). */
 export const markProposalImage = (id: string, mimeType: string) => setSetting(`proposal-image:${id}`, mimeType);
 export const proposalImageType = (id: string) => getSetting(`proposal-image:${id}`);

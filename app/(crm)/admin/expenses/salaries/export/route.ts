@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 
 import { recordAuditLog } from "@/lib/audit";
 import { todayIst } from "@/lib/crm/catalog";
-import { monthName, monthWorkbook, payrollBook, slipSheet } from "@/lib/crm/payroll";
-import { listSlips } from "@/lib/crm/payroll-store";
+import { monthName, monthWorkbook, payrollBook, slipFigures, slipSheet } from "@/lib/crm/payroll";
+import { listEmployees, listSlips } from "@/lib/crm/payroll-store";
 import { can, getViewer, staffAccess } from "@/lib/crm/session";
 import { isDatabaseConfigured } from "@/lib/db";
 import { xlsxFormatted } from "@/lib/xlsx";
@@ -24,6 +24,20 @@ export async function GET(request: Request) {
   const month = params.get("month");
   const person = params.get("person");
   const today = todayIst();
+  /* The bank transfer file: one row a person, net pay, from their saved bank details. */
+  if (params.get("format") === "bank" && month && /^\d{4}-\d{2}$/.test(month)) {
+    const [slips, people] = await Promise.all([listSlips(month), listEmployees()]);
+    if (!slips.length) return NextResponse.json({ error: "No slips this month" }, { status: 404 });
+    const q = (v: string | number | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [["Name", "Account holder", "Account number", "IFSC", "UPI", "Amount", "Narration"].map(q).join(",")];
+    for (const s of slips.sort((a, b) => a.person.name.localeCompare(b.person.name))) {
+      const p = people.find((x) => x.id === s.employeeId);
+      lines.push([s.person.name, p?.bank?.holder ?? s.person.name, p?.bank?.account ? `'${p.bank.account}` : "", p?.bank?.ifsc, p?.bank?.upi, (slipFigures(s).net / 100).toFixed(2), `Salary ${monthName(month)}`].map(q).join(","));
+    }
+    await recordAuditLog({ action: "payroll.bank_file", entity: "payroll", actorId: viewer!.id, metadata: { month } });
+    const name = `Salary transfers ${monthName(month)}.csv`;
+    return new NextResponse(`\ufeff${lines.join("\r\n")}\r\n`, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
+  }
   let book;
   let name;
   if (month && /^\d{4}-\d{2}$/.test(month)) {
