@@ -14,7 +14,8 @@ import { googleConfigured } from "./google";
  */
 export const LOGIN_STATE_COOKIE = "gm_google_login";
 
-export const googleLoginEnabled = () => googleConfigured() && Boolean(process.env.CRM_SESSION_SECRET);
+/* Off on Vercel previews: Google only returns to registered addresses, so it fails there (redirect_uri_mismatch). The email code works. */
+export const googleLoginEnabled = () => process.env.VERCEL_ENV !== "preview" && googleConfigured() && Boolean(process.env.CRM_SESSION_SECRET);
 
 export const loginStateCookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge: 600 };
 
