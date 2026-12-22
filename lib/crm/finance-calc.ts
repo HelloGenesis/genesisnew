@@ -43,6 +43,8 @@ export type CalcDue = {
   expectedDate?: string | null;
   amountPaise: number;
   status: "OPEN" | "PARTIAL" | "PAID" | "CANCELLED";
+  /** Live credit notes / write-offs against it (Genesis, 21 Dec 2026): lower what's owed, never cash. */
+  creditPaise?: number;
 };
 
 export const addDays = (day: string, n: number) => {
@@ -94,15 +96,15 @@ export function outstanding<D extends CalcDue>(dues: D[], entries: CalcEntry[], 
   const paid = paidAgainst(dues, entries);
   return dues.map((d) => {
     const p = Math.max(0, paid.get(d.id) ?? 0);
-    const left = d.status === "CANCELLED" || d.status === "PAID" ? 0 : Math.max(0, d.amountPaise - p);
+    const left = d.status === "CANCELLED" || d.status === "PAID" ? 0 : Math.max(0, d.amountPaise - (d.creditPaise ?? 0) - p);
     return { ...d, paid: p, left, overdue: left > 0 && d.dueDate < today };
   });
 }
 
 /** The status a due should have after payments: PAID when nothing's left, PARTIAL when some is paid. */
-export function statusAfter(amountPaise: number, paid: number, current: CalcDue["status"]): CalcDue["status"] {
+export function statusAfter(amountPaise: number, paid: number, current: CalcDue["status"], credit = 0): CalcDue["status"] {
   if (current === "CANCELLED") return current;
-  if (paid >= amountPaise) return "PAID";
+  if (paid + credit >= amountPaise) return "PAID";
   return paid > 0 ? "PARTIAL" : "OPEN";
 }
 
@@ -194,11 +196,20 @@ export function splitExactly(totalPaise: number, shares: { division: Division; p
 }
 
 /** The amount that can still be paid against a due; a payment above it is refused. */
-export function canPay(due: { amountPaise: number; status: CalcDue["status"] }, paidSoFar: number, amount: number): string | null {
+export function canPay(due: { amountPaise: number; status: CalcDue["status"]; creditPaise?: number }, paidSoFar: number, amount: number): string | null {
   if (!Number.isInteger(amount) || amount <= 0) return "Enter an amount above zero.";
   if (due.status === "CANCELLED") return "This due was cancelled.";
-  const left = due.amountPaise - paidSoFar;
+  const left = due.amountPaise - (due.creditPaise ?? 0) - paidSoFar;
   if (left <= 0) return "This is already paid in full.";
   if (amount > left) return `That's more than the ₹${(left / 100).toLocaleString("en-IN")} left on it.`;
+  return null;
+}
+
+/** Whether a credit of `amount` fits on a due: positive, and no more than what's still owed. */
+export function canCredit(due: { amountPaise: number; status: CalcDue["status"]; creditPaise?: number }, paidSoFar: number, amount: number): string | null {
+  if (!Number.isInteger(amount) || amount <= 0) return "Enter an amount above zero.";
+  if (due.status === "CANCELLED") return "This due was cancelled.";
+  const left = due.amountPaise - (due.creditPaise ?? 0) - paidSoFar;
+  if (amount > left) return `That's more than the ₹${(left / 100).toLocaleString("en-IN")} still owed.`;
   return null;
 }

@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { ProjectTimeline } from "@/components/crm/project-timeline";
 import { Badge, Card, Empty, PageHead, Select, StageBar, Status } from "@/components/crm/ui";
+import { deadlineCounts } from "@/lib/crm/schedule";
 import { getPrisma } from "@/lib/db";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import type { Division, ProjectStatus } from "@/lib/generated/prisma/enums";
@@ -36,6 +37,10 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     ...(params.manager ? { managerId: params.manager } : {}),
     ...(params.filter === "review" ? { deliverables: { some: { status: "IN_REVIEW" } } } : {}),
     ...(params.filter === "changes" ? { deliverables: { some: { status: "CHANGES_REQUESTED" } } } : {}),
+    /* Late, due soon and undated are separate (Genesis, 21 Dec 2026): an undated job is never "on time". */
+    ...(params.filter === "undated" ? { status: "ACTIVE", dueDate: null } : {}),
+    ...(params.filter === "late" ? { status: "ACTIVE", dueDate: { lt: new Date(`${todayIst()}T00:00:00Z`) } } : {}),
+    ...(params.filter === "soon" ? { status: "ACTIVE", dueDate: { gte: new Date(`${todayIst()}T00:00:00Z`), lte: new Date(Date.parse(`${todayIst()}T00:00:00Z`) + 3 * 864e5) } } : {}),
     ...(params.q ? { OR: [{ name: { contains: params.q, mode: "insensitive" } }, { account: { name: { contains: params.q, mode: "insensitive" } } }] } : {}),
   };
   const [projects, staff] = await Promise.all([
@@ -60,6 +65,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
     include: { lead: { select: { id: true, name: true } } },
   });
   const today = todayIst();
+  const counts = deadlineCounts(await prisma.project.findMany({ where: { ...projectScope(viewer), status: "ACTIVE", ...(division ? { division } : {}) }, select: { status: true, dueDate: true } }), today);
 
   return (
     <>
@@ -69,16 +75,24 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         <Select name="division" placeholder="All divisions" defaultValue={params.division} options={DIVISIONS.map((d) => [d, DIVISION_LABEL[d]] as const)} className="max-w-[12rem]" />
         <Select name="status" defaultValue={params.status ?? "ACTIVE"} required options={[...Object.entries(PROJECT_STATUS).map(([k, v]) => [k, v.label] as const), ["all", "Any status"] as const]} className="max-w-[12rem]" />
         <Select name="manager" placeholder="Any producer" defaultValue={params.manager} options={staff} className="max-w-[12rem]" />
-        <Select name="filter" placeholder="All work" defaultValue={params.filter} options={[["review", "Waiting on client"], ["changes", "Changes requested"]]} className="max-w-[12rem]" />
+        <Select name="filter" placeholder="All work" defaultValue={params.filter} options={[["review", "Waiting on client"], ["changes", "Changes requested"], ["late", "Late"], ["soon", "Due in 3 days"], ["undated", "No due date"]]} className="max-w-[12rem]" />
         <button className="crm-btn crm-btn-secondary crm-btn-sm">Filter</button>
       </form>
+      <nav aria-label="Deadlines" className="flex flex-wrap gap-2 text-[0.8125rem]">
+        {([["late", "Late", counts.late, "bad"], ["soon", "Due in 3 days", counts.soon, "warn"], ["undated", "Missing dates", counts.undated, "warn"]] as const).map(([k, l, n, tone]) => (
+          <Link key={k} href={`/admin/projects?filter=${k}${division ? `&division=${division}` : ""}`} aria-current={params.filter === k ? "page" : undefined} className={`crm-btn crm-btn-sm ${params.filter === k ? "crm-btn-primary" : "crm-btn-secondary"}`}>
+            {l} · <span className={n ? (tone === "bad" ? "text-[#e5484d]" : "text-[#d97706]") : ""}>{n}</span>
+          </Link>
+        ))}
+        <Link href="/admin/checks?c=due-before-start" className="crm-btn crm-btn-sm crm-btn-secondary">Date conflicts</Link>
+      </nav>
 
       {proposals.length > 0 && (
         <section>
           <h2 className="mb-2 text-[0.875rem] font-medium text-bone">Proposal sent · waiting on the client ({proposals.length})</h2>
           <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
             {proposals.map((q) => (
-              <Link key={q.id} href={`/admin/quotes/${q.id}`} className="crm-card block p-4">
+              <Link key={q.id} href={`/admin/quotes/${q.id}`} className="crm-card block min-w-0 p-4">
                 <span className="flex items-start justify-between gap-2">
                   <span className="min-w-0">
                     <span className="block truncate text-bone">{q.title}</span>
@@ -132,8 +146,8 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                   {p._count.requests > 0 && <Badge tone="warn">{p._count.requests} open requests</Badge>}
                 </span>
                 <span className="mt-auto flex items-center justify-between gap-2 text-[0.8125rem]">
-                  <span className={late ? "font-semibold text-[#dc2626]" : "text-ash"}>
-                    {p.dueDate ? `Due ${date(p.dueDate)}` : "No due date"} · {p.manager?.name ?? p.manager?.email ?? "Unassigned"}
+                  <span className={late ? "font-semibold text-[#dc2626]" : !p.dueDate && p.status === "ACTIVE" ? "font-semibold text-[#d97706]" : "text-ash"}>
+                    {late ? "Late · " : ""}{p.dueDate ? `Due ${date(p.dueDate)}` : p.status === "ACTIVE" ? "⚠ No due date — set it" : "No due date"} · {p.manager?.name ?? p.manager?.email ?? "Unassigned"}
                   </span>
                   {p.status === "ACTIVE" && p.stage < stagesOf(p).length - 1 && (
                     <form action={advanceStage}>

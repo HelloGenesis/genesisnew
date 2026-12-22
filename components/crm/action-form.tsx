@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { startTransition, useActionState, useEffect, useRef } from "react";
 
 import type { ActionState } from "@/lib/crm/form-state";
 
@@ -38,11 +38,15 @@ export function ActionForm({
   return (
     <form
       ref={form}
-      action={formAction}
       className={inline ? `flex flex-wrap items-end gap-2 ${className}` : `space-y-3 ${className}`}
       onSubmit={(e) => {
-        const by = (e.nativeEvent as SubmitEvent).submitter;
-        if (confirm && !by?.hasAttribute("data-no-confirm") && !window.confirm(confirm)) e.preventDefault();
+        /* Posted by hand, not through <form action>: React clears a form after its action runs, even when the
+           server said no, and people lost what they'd typed (Genesis, 21 Dec 2026). Now it clears only on success, with `reset`. */
+        e.preventDefault();
+        const by = (e.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
+        if (confirm && !by?.hasAttribute("data-no-confirm") && !window.confirm(confirm)) return;
+        const data = new FormData(e.currentTarget, by);
+        startTransition(() => formAction(data));
       }}
     >
       {children}

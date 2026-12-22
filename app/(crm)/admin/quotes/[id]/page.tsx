@@ -14,6 +14,7 @@ import { peopleWithAccess, shareCandidates } from "@/lib/crm/quote-share";
 import { workspaces } from "@/lib/crm/workspace";
 import { QuoteBuilder, type BuilderQuote, type PlanColumnsState, type ProposalSection } from "@/components/crm/quote-builder";
 import { Card, Field, Notice, PageHead, Select, Status } from "@/components/crm/ui";
+import { approvedOf } from "@/lib/crm/quotes";
 import { getPrisma } from "@/lib/db";
 import { QUOTE_STATUS, dateTime, moneyIn, projectRef } from "@/lib/crm/catalog";
 import { appUrl } from "@/lib/crm/notify";
@@ -130,7 +131,9 @@ export default async function QuotePage({ params, searchParams }: { params: Prom
   const drafts = await canDraft(viewer.id);
   /* Every version of this quote: the first, and its revisions R1, R2… */
   const rootId = q.revisionOfId ?? q.id;
-  const versions = await getPrisma().quote.findMany({ where: { OR: [{ id: rootId }, { revisionOfId: rootId }], ...quoteScope(viewer) }, orderBy: { revision: "asc" }, select: { id: true, number: true, baseNumber: true, revision: true, status: true, totalPaise: true, createdAt: true } });
+  const versions = await getPrisma().quote.findMany({ where: { OR: [{ id: rootId }, { revisionOfId: rootId }], ...quoteScope(viewer) }, orderBy: { revision: "asc" }, select: { id: true, number: true, baseNumber: true, revision: true, status: true, totalPaise: true, createdAt: true, acceptedAt: true } });
+  /* What the client has actually approved in this family; a newer draft doesn't change it until accepted (Genesis, 21 Dec 2026). */
+  const approved = approvedOf(versions);
 
   return (
     <>
@@ -181,6 +184,11 @@ export default async function QuotePage({ params, searchParams }: { params: Prom
         </Menu>
         <a href="#send" className="crm-btn crm-btn-primary crm-btn-sm"><Mail className="size-4" aria-hidden /> Send via email</a>
       </PageHead>
+      {approved && approved.id !== q.id && !["ACCEPTED", "PAID"].includes(q.status) && (
+        <Notice warn>
+          The client approved {docRef(approved)} at {moneyIn(approved.totalPaise, q.currency)}. That stays the approved value until this version is accepted{q.totalPaise !== approved.totalPaise ? ` (it would change by ${q.totalPaise > approved.totalPaise ? "+" : "−"}${moneyIn(Math.abs(q.totalPaise - approved.totalPaise), q.currency)})` : ""}. Invoices already raised won&apos;t change.
+        </Notice>
+      )}
       {saved && <Notice>Saved as a draft. Check the client view, then send it.{sheetsNote ? ` ${sheetsNote}` : ""}</Notice>}
       {/* The quote first, as the client sees it; the editor opens in a pop-up (Genesis, 17 Nov 2026). */}
       <DocPreview tabs={[{ key: "quote", label: "Client view", src: `/quote/${q.token}`, editLabel: plan ? "Edit plan" : "Edit quote", editor: q.status === "PAID" ? undefined : <QuoteBuilder contactHidden={!showContact} version={q.updatedAt.toISOString()} initial={initial} catalog={data.catalog} terms={data.terms} pool={data.pool} clients={data.clients} sheets={{ ext: q.extSheetId, int: q.intSheetId }} /> }]} />

@@ -23,7 +23,7 @@ import type { Prisma } from "@/lib/generated/prisma/client";
 import type { Platform } from "@/lib/generated/prisma/enums";
 import { isCurrency, tierFor } from "@/lib/crm/catalog";
 import { canDraft, DraftAccessError } from "@/lib/crm/gmail-draft";
-import { newToken, openFor, type QuoteDelivery, refreshTotals, sendQuote } from "@/lib/crm/quotes";
+import { markAccepted, newToken, openFor, type QuoteDelivery, refreshTotals, sendQuote } from "@/lib/crm/quotes";
 import { termsByKey } from "@/lib/crm/quote-templates";
 import { accountScope, creatorScope, quoteScope, seesCreators, seesQuoteContact } from "@/lib/crm/scope";
 import { requireStaff } from "@/lib/crm/session";
@@ -429,8 +429,8 @@ export async function setQuoteStatus(form: FormData) {
   if (!q || q.status === "PAID") return;
   if (status === "ACCEPTED" || status === "DECLINED") await recordAuditLog({ action: "quote.status", entity: "quote", entityId: id, actorId: viewer.id, metadata: { status } });
   if (status === "ACCEPTED") {
-    await prisma.quote.update({ where: { id }, data: { status: "ACCEPTED", acceptedAt: new Date(), acceptedBy: `Recorded by ${viewer.name ?? viewer.email}` } });
-    archiveLater("quote", id);
+    /* Accepted once, whatever the clicks; a second click just opens the project. */
+    if (await markAccepted(id, `Recorded by ${viewer.name ?? viewer.email}`)) archiveLater("quote", id);
     const projectId = await openFor(id);
     revalidatePath("/admin", "layout");
     redirect(`/admin/projects/${projectId}`);

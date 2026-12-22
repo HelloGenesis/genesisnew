@@ -49,6 +49,7 @@ function allNav(viewer: Viewer, c: { unread?: number; inboxNew?: number; myTasks
         { href: "/admin/tasks", label: "Tasks", count: myTasks },
         { href: "/admin/assistant", label: "Nova Copilot" },
         ...(sees(viewer, "reports") ? [{ href: "/admin/reports", label: "Reports" }] : []),
+        { href: "/admin/checks", label: "Data checks" },
         /* The website's visitors (Genesis, 31 Oct 2026); Genesis's owners. */
         ...(viewer.roles.includes("OWNER") && !viewer.workspaceId ? [{ href: "/admin/analytics", label: "Website analytics" }] : []),
       ],
@@ -91,7 +92,7 @@ function allNav(viewer: Viewer, c: { unread?: number; inboxNew?: number; myTasks
         ]
       : []),
     ...(delivery
-      ? [{ label: "Delivery", items: [{ href: "/admin/projects", label: "Project timeline", count: review }, { href: "/admin/requests", label: "Requests & support", count: openRequests }, ...LIBRARY] }]
+      ? [{ label: "Delivery", items: [{ href: "/admin/projects", label: "Project timeline", count: review }, { href: "/admin/planner", label: "Team planner" }, { href: "/admin/requests", label: "Requests & support", count: openRequests }, ...LIBRARY] }]
       : viewer.roles.includes("CREATIVE")
         ? [{ label: "My work", items: [{ href: "/admin/projects", label: "Projects", count: review }, { href: "/admin/requests", label: "Requests" }, ...LIBRARY] }]
         : []),
@@ -107,7 +108,7 @@ function allNav(viewer: Viewer, c: { unread?: number; inboxNew?: number; myTasks
               ...(finance && !viewer.workspaceId ? [{ href: "/admin/finance", label: "Finance" }] : []),
               { href: "/admin/invoices", label: "Invoices" },
               ...(finance
-                ? [{ href: "/admin/billing", label: "Orders & subscriptions" }, { href: "/admin/payouts", label: "Commissions & payouts" }, { href: "/admin/expenses", label: "Expenses & salaries" }, { href: "/admin/expenses/subscriptions", label: "Our subscriptions" }, { href: "/admin/expenses/gst", label: "GST" }]
+                ? [{ href: "/admin/billing", label: "Orders & subscriptions" }, { href: "/admin/payouts", label: "Commissions & payouts" }, { href: "/admin/creator-bills", label: "Creator bills" }, { href: "/admin/retainers", label: "Retainers" }, { href: "/admin/expenses", label: "Expenses & salaries" }, { href: "/admin/expenses/subscriptions", label: "Our subscriptions" }, { href: "/admin/expenses/gst", label: "GST" }]
                 : []),
             ],
           },

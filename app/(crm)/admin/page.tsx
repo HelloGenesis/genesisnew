@@ -56,6 +56,8 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
     prisma.task.findMany({ where: { status: "OPEN", OR: [{ ownerId: taskOwner }, { createdById: taskOwner }] }, orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }], take: 40, include: { owner: true } }),
     prisma.project.groupBy({ by: ["division"], where: { ...projects, status: "ACTIVE" }, _count: true }),
   ]);
+  /* Missing deadlines count apart from late ones (Genesis, 21 Dec 2026). */
+  const undated = await prisma.project.count({ where: { ...projects, status: "ACTIVE", dueDate: null } });
   /* What Gmail and Drive turned up: everyone's for owners and admins, your own otherwise. */
   const seesAll = Object.keys(inboxScope(viewer, person)).length === 0;
   const scope = inboxScope(viewer, person);
@@ -119,7 +121,7 @@ export default async function AdminOverview({ searchParams }: { searchParams: Pr
             { label: "Follow-ups due", value: dueLeads.length, tone: dueLeads.length ? "warn" : undefined, href: "/admin/leads?due=1" },
             { label: "Recurring revenue (monthly)", value: money(mrr), hint: `${subs.length} active plans`, href: "/admin/billing" },
             { label: "Collected this month", value: money(revenue._sum.amountPaise ?? 0), href: "/admin/billing" },
-            { label: "Active projects", value: activeProjects, href: "/admin/projects" },
+            { label: "Active projects", value: activeProjects, hint: undated ? `${undated} missing a due date` : undefined, tone: undated ? "warn" : undefined, href: undated ? "/admin/projects?filter=undated" : "/admin/projects" },
             { label: "Waiting on client review", value: inReview, href: "/admin/projects?filter=review" },
             { label: "Changes requested", value: changes, tone: changes ? "warn" : undefined, href: "/admin/projects?filter=changes" },
             { label: failing ? "Renewals failing" : "Open requests", value: failing || openRequests, tone: failing ? "bad" : openRequests ? "warn" : undefined, href: failing ? "/admin/billing" : "/admin/requests" },

@@ -111,7 +111,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             {unread > 0 && <span aria-hidden className="absolute -right-1 -top-1 min-w-[1.125rem] rounded-full bg-[#ffc516] px-1 text-center text-[0.625rem] font-semibold leading-[1.125rem] text-[#141216]">{unread > 99 ? "99+" : unread}</span>}
           </Link>
           {/* The person, with their initials as on the rail's foot (Genesis, 31 Oct 2026: "add user icon"). */}
-          <span className="flex items-center gap-2" title={viewer!.email ?? undefined}>
+          <span className="flex items-center gap-2 max-sm:hidden" title={viewer!.email ?? undefined}>
             <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#ffc516] to-[#f472b6] text-[0.6875rem] font-semibold text-[#141216]">
               {initials(viewer!.name ?? viewer!.email ?? "?")}
             </span>

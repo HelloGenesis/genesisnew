@@ -21,7 +21,8 @@ import { CAMPAIGN_CREATOR_STATUS, DIVISIONS, PROJECT_STATUS, REQUEST_STATUS, mon
 import { type ActionState, day, fail, links, ok, text } from "@/lib/crm/form-state";
 import { accountEmails, appUrl, queueEmail } from "@/lib/crm/notify";
 import { queueSheet } from "@/lib/crm/sheets";
-import { creatorScope, isSuperAdmin, seesCreators } from "@/lib/crm/scope";
+import { creatorScope, isSuperAdmin, projectScope, seesCreators } from "@/lib/crm/scope";
+import { recordAuditLog } from "@/lib/audit";
 import { requireStaff } from "@/lib/crm/session";
 import { openProject } from "@/lib/crm/projects";
 import { tidyEmails, tidyPhones } from "@/lib/crm/creator-contacts";
@@ -30,6 +31,8 @@ import { notifyAssignee } from "@/lib/crm/task-notify";
 import { notifyProjectTeam } from "@/lib/crm/project-team";
 import { reviewEmail } from "@/lib/crm/review-links";
 import { stagesOf } from "@/lib/crm/stages";
+import { dateProblem } from "@/lib/crm/schedule";
+import { sendBlocked } from "@/lib/crm/review-rounds";
 
 /** Server actions for projects, deliverables, messages, requests, tasks, vendors and creators. */
 
@@ -74,6 +77,14 @@ export async function updateProject(_: ActionState, form: FormData): Promise<Act
   const stages = stageList?.length ? stageList : stagesOf(before);
   const stage = Math.max(0, Math.min(stages.length - 1, Number(form.get("stage") ?? before.stage)));
   const status = (oneOf(text(form, "status"), Object.keys(PROJECT_STATUS) as ProjectStatus[]) ?? before.status) as ProjectStatus;
+  /* Structured dates (Genesis, 21 Dec 2026): start on or before due; the first due date is kept; a moved due date needs a reason, logged on the timeline. */
+  const startDate = form.has("startDate") ? day(form, "startDate") : before.startDate;
+  const dueDate = day(form, "dueDate");
+  const check = dateProblem(startDate, dueDate);
+  if (check) return fail(check);
+  const moved = (before.dueDate?.getTime() ?? null) !== (dueDate?.getTime() ?? null);
+  const reason = text(form, "dateReason", 300);
+  if (moved && before.dueDate && !reason) return fail("Say why the due date moved; it goes on the project timeline.");
   await prisma.project.update({
     where: { id },
     data: {
@@ -81,13 +92,20 @@ export async function updateProject(_: ActionState, form: FormData): Promise<Act
       stage,
       status,
       managerId: text(form, "managerId"),
-      dueDate: day(form, "dueDate"),
+      startDate,
+      dueDate,
+      ...(dueDate && !before.firstDueDate ? { firstDueDate: dueDate } : {}),
       quota: Number(form.get("quota")) || null,
+      ...(form.has("includedRounds") ? { includedRounds: form.get("includedRounds") === "" ? null : Math.max(0, Math.min(20, Math.trunc(Number(form.get("includedRounds")) || 0))) } : {}),
       brief: text(form, "brief"),
       driveUrl: text(form, "driveUrl", 500),
       ...(stageList ? { stages: stageList } : {}),
     },
   });
+  if (moved || (startDate?.getTime() ?? null) !== (before.startDate?.getTime() ?? null)) {
+    const f = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "none");
+    await prisma.activity.create({ data: { projectId: id, kind: "SYSTEM", actorId: viewer.id, body: `Dates changed: start ${f(before.startDate)} → ${f(startDate)}, due ${f(before.dueDate)} → ${f(dueDate)}.${reason ? ` Why: ${reason}` : ""}` } });
+  }
   if (stage !== before.stage || status !== before.status) await afterProgress(id, before.stage, stage, before.status, status, viewer.id);
   await queueSheet("projects", id);
   done();
@@ -164,6 +182,11 @@ export async function addDeliverable(_: ActionState, form: FormData): Promise<Ac
   /* Straight to the client, to the producer first (internal review), or a draft. "send" is the old checkbox. */
   const review = form.has("review") ? text(form, "review") : form.get("send") === "on" ? "client" : null;
   const send = review === "client";
+  if (send) {
+    const versions = await prisma.deliverable.findMany({ where: { projectId, title } });
+    const blocked = sendBlocked(versions, title);
+    if (blocked) return fail(blocked);
+  }
   const made = await prisma.deliverable.create({
     data: {
       projectId,
@@ -192,10 +215,103 @@ export async function setDeliverableStatus(form: FormData) {
   const id = text(form, "id");
   const status = oneOf(text(form, "status"), ["DRAFT", "INTERNAL_REVIEW", "IN_REVIEW", "CHANGES_REQUESTED", "APPROVED"] as const) as DeliverableStatus | null;
   if (!id || !status) return;
+  if (status === "IN_REVIEW") {
+    const me = await getPrisma().deliverable.findUnique({ where: { id }, select: { projectId: true, title: true } });
+    if (me && sendBlocked(await getPrisma().deliverable.findMany({ where: { projectId: me.projectId, title: me.title, id: { not: id } } }), me.title)) return;
+  }
   const d = await getPrisma().deliverable.update({ where: { id }, data: { status } });
   if (status === "IN_REVIEW") await askForReview(d.id);
   if (status === "INTERNAL_REVIEW" || status === "CHANGES_REQUESTED") await notifyProjectTeam(d.projectId, null, { vendorsToo: true, subject: `${status === "INTERNAL_REVIEW" ? "For internal review" : "Changes asked for"}: ${d.title}`, text: appUrl(`/admin/projects/${d.projectId}#deliverables`) });
   done();
+}
+
+/** The client OK'd an extra review round past those included (and its cost): the next version can go (Genesis, 21 Dec 2026). */
+export async function approveExtraRound(_: ActionState, form: FormData): Promise<ActionState> {
+  const viewer = await requireStaff("delivery");
+  const id = text(form, "id");
+  const note = text(form, "note", 300);
+  if (!id) return fail("Missing deliverable.");
+  if (!note) return fail("Say how the client approved it and what it costs (e.g. \"Email from Asha 21 Dec, ₹8,000 extra\").");
+  const r = await getPrisma().deliverable.updateMany({ where: { id, overLimit: true, extraApprovedAt: null, project: projectScope(viewer) }, data: { extraApprovedAt: new Date(), extraNote: note } });
+  if (r.count !== 1) return fail("Nothing waiting for approval here.");
+  const d = await getPrisma().deliverable.findUniqueOrThrow({ where: { id } });
+  await getPrisma().activity.create({ data: { projectId: d.projectId, kind: "SYSTEM", actorId: viewer.id, body: `Extra review round on "${d.title}" approved: ${note}` } });
+  await recordAuditLog({ action: "deliverable.extra_round", entity: "deliverable", entityId: id, actorId: viewer.id, metadata: { note } });
+  done();
+  return ok("Recorded. The next version can go to the client.");
+}
+
+/** Turns off a version's emailed review link; the portal keeps its own permissions. */
+export async function revokeReviewLink(form: FormData) {
+  const viewer = await requireStaff("delivery");
+  const id = text(form, "id");
+  if (!id) return;
+  const r = await getPrisma().deliverable.updateMany({ where: { id, linkRevokedAt: null, project: projectScope(viewer) }, data: { linkRevokedAt: new Date() } });
+  if (r.count) await recordAuditLog({ action: "deliverable.link_revoked", entity: "deliverable", entityId: id, actorId: viewer.id });
+  done();
+}
+
+/** "1:05", "65" or "1:02:03" → seconds; blank → null. */
+function seconds(raw: string | null): number | null | "bad" {
+  if (!raw) return null;
+  const parts = raw.trim().split(":").map(Number);
+  if (!parts.length || parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) return "bad";
+  return parts.reduce((t, n) => t * 60 + n, 0);
+}
+
+/** A comment on one version, optionally at a time or range; internal ones never reach the client. */
+export async function addDeliverableComment(_: ActionState, form: FormData): Promise<ActionState> {
+  const viewer = await requireStaff("delivery");
+  const deliverableId = text(form, "deliverableId");
+  const body = text(form, "body", 4000);
+  if (!deliverableId || !body) return fail("Write the comment.");
+  const at = seconds(text(form, "at", 12));
+  const until = seconds(text(form, "until", 12));
+  if (at === "bad" || until === "bad") return fail("Times look like 0:45 or 1:02:03.");
+  if (at !== null && until !== null && until < at) return fail("The range ends before it starts.");
+  const d = await getPrisma().deliverable.findFirst({ where: { id: deliverableId, project: projectScope(viewer) }, select: { id: true } });
+  if (!d) return fail("That version isn't yours to comment on.");
+  await getPrisma().deliverableComment.create({
+    data: { deliverableId, parentId: text(form, "parentId"), authorId: viewer.id, authorName: viewer.name ?? viewer.email ?? "Genesis", authorKind: "staff", body, atSeconds: at, untilSeconds: until, internal: form.get("internal") === "on" },
+  });
+  done();
+  return ok("Comment added.");
+}
+
+export async function toggleCommentResolved(form: FormData) {
+  const viewer = await requireStaff("delivery");
+  const id = text(form, "id");
+  if (!id) return;
+  const c = await getPrisma().deliverableComment.findFirst({ where: { id, deliverable: { project: projectScope(viewer) } } });
+  if (!c) return;
+  await getPrisma().deliverableComment.update({ where: { id }, data: c.resolvedAt ? { resolvedAt: null, resolvedById: null } : { resolvedAt: new Date(), resolvedById: viewer.id } });
+  done();
+}
+
+/**
+ * One round's feedback, as tasks for the editor (Genesis, 21 Dec 2026): each
+ * open comment on this version becomes a task once. Comments don't count as
+ * rounds; the client's decision does.
+ */
+export async function commentsToTasks(_: ActionState, form: FormData): Promise<ActionState> {
+  const viewer = await requireStaff("delivery");
+  const id = text(form, "deliverableId");
+  const ownerId = text(form, "ownerId", 40);
+  if (!id) return fail("Missing version.");
+  const prisma = getPrisma();
+  const d = await prisma.deliverable.findFirst({ where: { id, project: projectScope(viewer) }, include: { project: { select: { id: true, managerId: true, workspaceId: true } }, comments: { where: { resolvedAt: null, parentId: null } } } });
+  if (!d) return fail("That version isn't yours.");
+  const fmt = (n: number | null) => (n === null ? "" : `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, "0")}`);
+  let made = 0;
+  for (const c of d.comments) {
+    const marker = `comment:${c.id}`;
+    if (await prisma.task.findFirst({ where: { projectId: d.projectId, details: { contains: marker } }, select: { id: true } })) continue;
+    const at = c.atSeconds !== null ? `[${fmt(c.atSeconds)}${c.untilSeconds !== null ? `–${fmt(c.untilSeconds)}` : ""}] ` : "";
+    await prisma.task.create({ data: { title: `${d.title} v${d.version}: ${at}${c.body.slice(0, 120)}`, details: `${c.body}\n\n${c.internal ? "Internal" : "Client"} comment by ${c.authorName}. ${marker}`, links: [appUrl(`/admin/projects/${d.projectId}/review/${d.id}`)], projectId: d.projectId, ownerId: ownerId ?? d.project.managerId, createdById: viewer.id, workspaceId: d.project.workspaceId } });
+    made++;
+  }
+  done();
+  return ok(made ? `${made} task${made > 1 ? "s" : ""} made.` : "Every open comment already has a task.");
 }
 
 // --- Messages ---------------------------------------------------------------------
@@ -553,16 +669,22 @@ export async function updateCreatorField(id: string, field: string, raw: string)
 
 /** Shortlist creators onto an Influence campaign. */
 export async function addCampaignCreators(_: ActionState, form: FormData): Promise<ActionState> {
-  await requireStaff("delivery");
+  const viewer = await requireStaff("delivery");
   const projectId = text(form, "projectId");
-  const ids = form.getAll("creatorId").map(String).filter(Boolean);
-  if (!projectId || ids.length === 0) return fail("Pick at least one creator.");
+  const asked = form.getAll("creatorId").map(String).filter(Boolean);
+  if (!projectId || asked.length === 0) return fail("Pick at least one creator.");
+  if (!seesCreators(viewer)) return fail("The influencer team assigns creators.");
   const prisma = getPrisma();
+  /* Only a project and creators this person may see (Genesis, 21 Dec 2026). */
+  if (!(await prisma.project.findFirst({ where: { id: projectId, ...projectScope(viewer) }, select: { id: true } }))) return fail("That project isn't yours.");
+  const ids = (await prisma.creator.findMany({ where: { id: { in: asked }, ...creatorScope(viewer) }, select: { id: true } })).map((c) => c.id);
+  if (!ids.length) return fail("Those creators aren't in your database.");
   for (const creatorId of ids) {
     await prisma.campaignCreator.upsert({ where: { projectId_creatorId: { projectId, creatorId } }, create: { projectId, creatorId }, update: {} });
   }
+  await prisma.activity.create({ data: { projectId, kind: "SYSTEM", actorId: viewer.id, body: `${ids.length} creator${ids.length > 1 ? "s" : ""} added to the project (shortlisted, not booked).` } });
   done();
-  return ok(`${ids.length} shortlisted.`);
+  return ok(`${ids.length} added as shortlisted. Nothing is booked or sent until you confirm each one.`);
 }
 
 export async function updateCampaignCreator(_: ActionState, form: FormData): Promise<ActionState> {

@@ -4,6 +4,8 @@ import { assertNotDemo } from "./demo";
 import { getPrisma } from "@/lib/db";
 import { LEGAL_EMAIL } from "@/lib/legal";
 
+import { afterFailure } from "./retry";
+
 /**
  * EMAIL, THROUGH A DURABLE OUTBOX (as genesis-coworking's notifications).
  *
@@ -157,13 +159,13 @@ export async function deliverEmails(limit = 25) {
       await prisma.emailOutbox.update({ where: { id }, data: { status: "SENT", sentAt: new Date(), lastError: null } });
       sent++;
     } catch (error) {
-      const attempts = row.attempts;
+      const next = afterFailure(row.attempts);
       await prisma.emailOutbox.update({
         where: { id },
         data: {
-          status: attempts >= 6 ? "FAILED" : "PENDING",
+          status: next.status,
           lastError: String((error as Error).message).slice(0, 500),
-          nextAttemptAt: new Date(Date.now() + Math.min(240, 5 * attempts * attempts) * 60_000),
+          nextAttemptAt: new Date(Date.now() + next.waitMinutes * 60_000),
         },
       });
     }

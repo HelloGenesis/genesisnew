@@ -15,6 +15,8 @@ import { makePlanSheets, shareExternalSheet } from "./plan-sheets";
 import { brandSheetLink, type PlanColumns, sharesSheet } from "./plan-tables";
 import { openProject, winLead } from "./projects";
 import { docRef, quoteTotals } from "./quote-templates";
+import { approvedDelta } from "./quote-family";
+export { approvedOf } from "./quote-family";
 import { queueSheet } from "./sheets";
 
 /**
@@ -235,7 +237,8 @@ export async function acceptQuote(token: string, acceptedBy: string) {
   const prisma = getPrisma();
   const q = await prisma.quote.findUnique({ where: { token }, include: { projects: { select: { id: true } } } });
   if (!q || ["ACCEPTED", "PAID", "DECLINED"].includes(q.status) || q.expiresAt < new Date()) return null;
-  await prisma.quote.update({ where: { id: q.id }, data: { status: "ACCEPTED", acceptedAt: new Date(), acceptedBy } });
+  /* One acceptance, however many clicks or retries (Genesis, 21 Dec 2026): only the request that moves it to ACCEPTED goes on. */
+  if (!(await markAccepted(q.id, acceptedBy))) return null;
   const projectId = q.projects[0]?.id ?? (await openFor(q.id));
   /* To super admins, and the people on this deal: the quote's maker and the lead's owner (lead details are confidential). */
   const subject = `Accepted: ${q.kind === "INFLUENCER_PLAN" ? "influencer plan" : "quote"} ${docRef(q)} · ${q.company ?? q.contactName}`;
@@ -247,12 +250,48 @@ export async function acceptQuote(token: string, acceptedBy: string) {
   return { projectId, paymentUrl: q.paymentUrl };
 }
 
+/**
+ * Moves a quote to ACCEPTED in one statement, only from an open state, so a
+ * double click or a retried request can't accept it twice. True for the one
+ * call that did it.
+ */
+export async function markAccepted(quoteId: string, acceptedBy: string) {
+  const r = await getPrisma().quote.updateMany({ where: { id: quoteId, status: { in: ["DRAFT", "SENT", "VIEWED"] } }, data: { status: "ACCEPTED", acceptedAt: new Date(), acceptedBy } });
+  return r.count === 1;
+}
+
+/** Every version of a quote (the first, R1, R2…): ids and the root. */
+export async function quoteFamily(q: { id: string; revisionOfId: string | null }) {
+  const rootId = q.revisionOfId ?? q.id;
+  const rows = await getPrisma().quote.findMany({ where: { OR: [{ id: rootId }, { revisionOfId: rootId }] }, select: { id: true, revision: true, status: true, totalPaise: true, currency: true, acceptedAt: true, number: true, baseNumber: true }, orderBy: { revision: "asc" } });
+  return { rootId, rows };
+}
+
 /** The quote's account and project: the lead won (or an account made from the quote's contact), creators shortlisted. */
 export async function openFor(quoteId: string): Promise<string> {
   const prisma = getPrisma();
   const q = await prisma.quote.findUniqueOrThrow({ where: { id: quoteId }, include: { creators: true, lines: true } });
   const existing = await prisma.project.findFirst({ where: { quoteId }, select: { id: true } });
   if (existing) return existing.id;
+
+  /* A revision of a quote that already has a project: the same project, with the approved change recorded (never a second project). */
+  const family = await quoteFamily(q);
+  const others = family.rows.filter((r) => r.id !== q.id).map((r) => r.id);
+  const familyProject = others.length ? await prisma.project.findFirst({ where: { quoteId: { in: others } }, select: { id: true, quoteId: true } }) : null;
+  if (familyProject) {
+    const before = family.rows.find((r) => r.id === familyProject.quoteId);
+    const delta = approvedDelta(before?.totalPaise ?? 0, q.totalPaise);
+    await prisma.project.update({ where: { id: familyProject.id }, data: { quoteId: q.id } });
+    await prisma.activity.create({
+      data: {
+        projectId: familyProject.id,
+        kind: "SYSTEM",
+        body: `Revision ${docRef(q)} accepted: approved value ${moneyIn(before?.totalPaise ?? 0, q.currency)} → ${moneyIn(q.totalPaise, q.currency)} (${delta >= 0 ? "+" : "−"}${moneyIn(Math.abs(delta), q.currency)}). Invoices already raised are unchanged${delta > 0 ? "; bill the difference" : delta < 0 ? "; raise a credit for the difference if needed" : ""}.`,
+      },
+    });
+    await attachCreators(familyProject.id, q.creators);
+    return familyProject.id;
+  }
 
   let accountId = q.accountId;
   /* The lead this quote answers: its own, or the open lead with the same email. */
@@ -261,8 +300,10 @@ export async function openFor(quoteId: string): Promise<string> {
   if (leadId) {
     const won = await winLead(leadId, q.createdById, `Won on quote ${docRef(q)}.`);
     accountId = accountId ?? won?.accountId ?? null;
-    /* winLead opens a generic project only when the lead had none; take it over for this quote instead of opening a second. */
-    if (won?.projectId) {
+    /* winLead opens a generic project only when the lead had none; take it over for this quote instead of opening a second.
+       A project already tied to another quote is another deal: leave it alone (Genesis, 21 Dec 2026). */
+    const taken = won?.projectId ? await prisma.project.findUnique({ where: { id: won.projectId }, select: { quoteId: true } }) : null;
+    if (won?.projectId && !taken?.quoteId) {
       await prisma.project.update({ where: { id: won.projectId }, data: { quoteId, name: q.title } });
       await attachCreators(won.projectId, q.creators);
       return won.projectId;

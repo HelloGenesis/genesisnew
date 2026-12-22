@@ -17,7 +17,9 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
   const { token } = await params;
   const choice = (await searchParams).do;
   const id = isDatabaseConfigured() ? readReviewToken(token) : null;
-  const d = id ? await getPrisma().deliverable.findUnique({ where: { id }, include: { project: { include: { account: { select: { name: true } } } } } }) : null;
+  /* A turned-off link opens nothing (Genesis, 21 Dec 2026). */
+  const found = id ? await getPrisma().deliverable.findUnique({ where: { id }, include: { project: { include: { account: { select: { name: true } } } } } }) : null;
+  const d = found && !found.linkRevokedAt ? found : null;
   const watch = d ? (d.fileId ? `/api/crm/files/${d.fileId}?r=${encodeURIComponent(token)}` : d.url) : null;
   return (
     <main className="min-h-screen bg-[#f4f2ef] px-4 py-16 text-[#141216] [color-scheme:light]">

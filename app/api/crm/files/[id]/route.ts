@@ -49,6 +49,6 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 async function reviewOpens(token: string, fileId: string) {
   const id = readReviewToken(token);
   if (!id) return false;
-  const d = await getPrisma().deliverable.findUnique({ where: { id }, select: { fileId: true, status: true } });
-  return d?.fileId === fileId && d.status === "IN_REVIEW";
+  const d = await getPrisma().deliverable.findUnique({ where: { id }, select: { fileId: true, status: true, linkRevokedAt: true } });
+  return d?.fileId === fileId && d.status === "IN_REVIEW" && !d.linkRevokedAt;
 }

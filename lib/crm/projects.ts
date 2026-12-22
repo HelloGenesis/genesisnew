@@ -55,6 +55,7 @@ export async function openProject(input: {
       quota: input.quota ?? null,
       brief: input.brief ?? null,
       dueDate: input.dueDate ?? null,
+      firstDueDate: input.dueDate ?? null,
       driveUrl: input.driveUrl ?? null,
       startDate: new Date(),
     },

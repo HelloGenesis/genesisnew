@@ -16,7 +16,7 @@ export function HistoryNav() {
   const [spun, setSpun] = useState(0);
   const button = "grid size-9 place-items-center rounded-full text-ash transition-colors hover:bg-[var(--crm-card-hover,var(--hover-wash))] hover:text-bone focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffc516]";
   return (
-    <nav aria-label="Page history" className="flex items-center gap-0.5">
+    <nav aria-label="Page history" className="flex items-center gap-0.5 max-sm:hidden">
       <button type="button" onClick={() => router.back()} aria-label="Back" title="Back" className={button}>
         <ArrowLeft className="size-[1.125rem]" aria-hidden />
       </button>

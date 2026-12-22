@@ -4,6 +4,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { getPrisma } from "@/lib/db";
 
+import { isOverLimit, readyToBill } from "./review-rounds";
+
 import { emailHtml } from "./email-html";
 import { appUrl, queueStaffEmail } from "./notify";
 import { notifyProjectTeam } from "./project-team";
@@ -45,11 +47,33 @@ export async function decideDeliverable(input: { id: string; decision: "approve"
   const d = await prisma.deliverable.findUnique({ where: { id: input.id }, include: { project: true } });
   if (!d || d.status !== "IN_REVIEW") return null;
   const approve = input.decision === "approve";
-  await prisma.deliverable.update({
-    where: { id: d.id },
-    data: { status: approve ? "APPROVED" : "CHANGES_REQUESTED", feedback: approve ? null : input.feedback, reviewedById: input.userId, reviewedAt: new Date() },
+  /* One decision = one round, however many comments (Genesis, 21 Dec 2026). Past the rounds included, the next version waits for an approved change request. */
+  const siblings = approve ? [] : await prisma.deliverable.findMany({ where: { projectId: d.projectId, title: d.title, roundUsed: true }, select: { id: true } });
+  const over = !approve && isOverLimit(d.project.includedRounds, siblings.length);
+  /* Only the request that moves it out of review counts (a double click can't use two rounds). */
+  const moved = await prisma.deliverable.updateMany({
+    where: { id: d.id, status: "IN_REVIEW" },
+    data: { status: approve ? "APPROVED" : "CHANGES_REQUESTED", feedback: approve ? null : input.feedback, reviewedById: input.userId, reviewedAt: new Date(), ...(approve ? {} : { roundUsed: true, overLimit: over }) },
   });
+  if (moved.count !== 1) return null;
+  if (over) {
+    const used = siblings.length + 1;
+    await prisma.activity.create({ data: { projectId: d.projectId, kind: "SYSTEM", body: `"${d.title}": round ${used} of ${d.project.includedRounds} included. Before the next version, record the client's approval of the extra round and its cost.` } });
+    await prisma.task.create({ data: { title: `Extra review round on "${d.title}" — get it approved`, details: `The client asked for changes beyond the ${d.project.includedRounds} round(s) included. Price the extra round, get the client's OK, then record it on the deliverable before sending the next version.`, priority: "HIGH", projectId: d.projectId, ownerId: d.project.managerId, workspaceId: d.project.workspaceId } });
+  }
   await prisma.activity.create({ data: { projectId: d.projectId, kind: "STATUS", actorId: input.userId, body: `Client ${approve ? "approved" : "asked for changes to"} "${d.title}" v${d.version}${input.userId ? "" : " (from the email)"}.` } });
+  /* The last piece approved: one "ready to bill" task for finance, once per project. Nothing is issued — invoices take a GST number, so a person raises it (Genesis, 21 Dec 2026). */
+  if (approve) {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM crm_projects WHERE id = ${d.projectId} FOR UPDATE`;
+      const all = await tx.deliverable.findMany({ where: { projectId: d.projectId }, select: { title: true, version: true, status: true } });
+      const marker = `billing:final:${d.projectId}`;
+      if (!readyToBill(all) || (await tx.task.findFirst({ where: { projectId: d.projectId, details: { contains: marker } }, select: { id: true } }))) return;
+      await tx.task.create({ data: { title: `Ready to bill: ${d.project.name}`, details: `Every deliverable is approved on its latest version (last: "${d.title}" v${d.version}). Raise the final invoice from the project's quote — check milestones already billed first.
+${marker}`, priority: "HIGH", projectId: d.projectId, ownerId: d.project.managerId, workspaceId: d.project.workspaceId } });
+      await tx.activity.create({ data: { projectId: d.projectId, kind: "SYSTEM", body: "All deliverables approved. A billing task was created for finance; no invoice was issued." } });
+    });
+  }
   const subject = `${approve ? "Approved" : "Changes requested"}: ${d.title} · ${d.project.name}`;
   const text = `${input.by} ${approve ? "approved" : "asked for changes to"} "${d.title}" (v${d.version}).${input.feedback && !approve ? `\n\nTheir note:\n${input.feedback}` : ""}\n\n${appUrl(`/admin/projects/${d.projectId}`)}`;
   await queueStaffEmail({ kind: approve ? "deliverable_approved" : "deliverable_changes", scope: "producers", subject, text });

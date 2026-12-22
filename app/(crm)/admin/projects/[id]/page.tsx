@@ -6,7 +6,12 @@ import { canDeleteFiles } from "@/app/(crm)/files-actions";
 import { invoiceFromQuote } from "@/app/(crm)/admin/actions/invoices";
 import { docRef } from "@/lib/crm/quote-templates";
 import { ProjectFiles } from "@/components/crm/project-files";
-import { Badge, Card, Field, PageHead, Select, StageBar, Status, Thread } from "@/components/crm/ui";
+import { Badge, Card, Field, Notice, PageHead, Select, StageBar, Status, Thread } from "@/components/crm/ui";
+import { Drawer } from "@/components/crm/drawer";
+import { thisWeek } from "@/lib/crm/workload";
+import { BookForm } from "../../planner/book-form";
+import { CreatorBookings } from "./creator-bookings";
+import { ProfitCard } from "./profit-card";
 import { getPrisma } from "@/lib/db";
 import {
   CAMPAIGN_CREATOR_STATUS,
@@ -26,7 +31,7 @@ import { accountOptions, dateValue, inDays, staffOptions } from "@/lib/crm/optio
 import { fileAdmin } from "@/lib/crm/files";
 import { filesFor } from "@/lib/crm/files-view";
 import { creatorScope, projectScope, seesCreators } from "@/lib/crm/scope";
-import { requireStaff } from "@/lib/crm/session";
+import { can, requireStaff } from "@/lib/crm/session";
 
 import {
   addCampaignCreators,
@@ -40,16 +45,20 @@ import {
   toggleTask,
   updateCampaignCreator,
   updateProject,
+  approveExtraRound,
+  revokeReviewLink,
 } from "../../actions/delivery";
+import { roundSummary, roundsUsed } from "@/lib/crm/review-rounds";
 import { stagesOf } from "@/lib/crm/stages";
 
 export const dynamic = "force-dynamic";
 
 const compact = (n: number | null) => (n === null ? "—" : new Intl.NumberFormat("en-IN", { notation: "compact" }).format(n));
 
-export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ assign?: string }> }) {
   const viewer = await requireStaff();
   const { id } = await params;
+  const { assign } = await searchParams;
   const prisma = getPrisma();
   const project = await prisma.project.findFirst({
     where: { id, ...projectScope(viewer) },
@@ -64,6 +73,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
       assignments: { orderBy: { createdAt: "desc" }, include: { vendor: true } },
       creators: { orderBy: { createdAt: "asc" }, include: { creator: true } },
       requests: { orderBy: { createdAt: "desc" } },
+      bookings: { where: { kind: "WORK" }, orderBy: { weekStart: "asc" } },
     },
   });
   if (!project) notFound();
@@ -82,7 +92,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const [staff, vendors, pool] = await Promise.all([
     staffOptions(),
     accountOptions(["VENDOR"]),
-    influence && seesCreators(viewer)
+    seesCreators(viewer)
       ? prisma.creator.findMany({ where: { blacklisted: false, campaigns: { none: { projectId: id } }, ...creatorScope(viewer) }, orderBy: { followers: "desc" }, take: 200, select: { id: true, name: true, handle: true, platform: true, followers: true, niches: true, city: true } })
       : [],
   ]);
@@ -91,6 +101,17 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   const approved = project.deliverables.filter((d) => d.status === "APPROVED").length;
   const fees = project.creators.reduce((s, c) => s + (c.status !== "DROPPED" ? (c.feePaise ?? 0) : 0), 0);
   const views = project.creators.reduce((s, c) => s + (c.views ?? 0), 0);
+  /* The newest version of each piece; review rounds per piece (lib/crm/review-rounds). */
+  const latest = new Map<string, string>();
+  for (const d of project.deliverables) if (!latest.has(d.title)) latest.set(d.title, d.id);
+  const commentCount = new Map((await prisma.deliverableComment.groupBy({ by: ["deliverableId"], where: { deliverableId: { in: project.deliverables.map((d) => d.id) }, resolvedAt: null }, _count: true })).map((c) => [c.deliverableId, c._count]));
+  const liveVendors = project.assignments.filter((a) => a.status !== "DECLINED" && a.status !== "CANCELLED");
+  const liveCreators = project.creators.filter((c) => c.status !== "DROPPED");
+  const staffName = new Map(staff);
+  const teamRows = [...new Set(project.bookings.map((b) => b.userId))].map((userId) => {
+    const mine = project.bookings.filter((b) => b.userId === userId);
+    return { userId, name: staffName.get(userId) ?? "Former staff", hours: mine.reduce((n, b) => n + b.tenths, 0) / 10, weeks: new Set(mine.map((b) => b.weekStart.getTime())).size, tentative: mine.every((b) => b.tentative), roles: [...new Set(mine.map((b) => b.role).filter(Boolean))].join(", ") };
+  });
 
   return (
     <>
@@ -115,6 +136,44 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         <StageBar stages={stages} stage={project.stage} move={setProjectStage} id={project.id} />
       </Card>
 
+      {/* SETUP NEEDED (Genesis, 21 Dec 2026): what the job needs before it can be planned and tracked. */}
+      {project.status === "ACTIVE" && (!project.dueDate || !project.managerId) && (
+        <Notice warn>
+          Setup needed: {[!project.managerId && "choose the producer", !project.dueDate && "set the due date"].filter(Boolean).join(" and ")} in the Project card, so it can be planned and shows up when it runs late.
+        </Notice>
+      )}
+
+      {/* THREE SEPARATE ASSIGNMENTS (Genesis, 21 Dec 2026): Genesis's own team, vendors (POs and bills), and creators. Any mix, or none. */}
+      <Card title="Who's working on it">
+        <div className="grid gap-4 md:grid-cols-3">
+          <section aria-labelledby="as-team" className="rounded-xl bg-[var(--hover-wash)] p-4">
+            <h3 id="as-team" className="text-[0.875rem] font-semibold text-bone">Team</h3>
+            <ul className="mt-2 space-y-1 text-[0.8125rem]">
+              {teamRows.map((t) => (
+                <li key={t.userId} className="flex justify-between gap-2"><span className="text-bone">{t.name}{t.roles ? <span className="text-ash"> · {t.roles}</span> : null}</span><span className="tabular-nums text-ash">{t.hours}h · {t.weeks} wk{t.tentative ? " · pencilled" : ""}</span></li>
+              ))}
+              {!teamRows.length && <li className="text-ash">{project.manager ? `${project.manager.name ?? project.manager.email} producing; nobody booked yet.` : "Nobody booked yet."}</li>}
+            </ul>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Drawer label="Assign team" title={`Book the team on ${project.name}`}>
+                <BookForm people={staff} projectId={project.id} week={thisWeek()} />
+              </Drawer>
+              <Link href="/admin/planner" className="crm-btn crm-btn-sm crm-btn-secondary">Planner</Link>
+            </div>
+          </section>
+          <section aria-labelledby="as-vendor" className="rounded-xl bg-[var(--hover-wash)] p-4">
+            <h3 id="as-vendor" className="text-[0.875rem] font-semibold text-bone">Vendors</h3>
+            <p className="mt-2 text-[0.8125rem] text-ash">{liveVendors.length ? `${liveVendors.length} on it · ${money(liveVendors.reduce((n, a) => n + a.feePaise, 0))} agreed` : "None. Freelancers and production houses go here."}</p>
+            <a href="#vendors" className="crm-btn crm-btn-sm crm-btn-secondary mt-3">Assign vendor</a>
+          </section>
+          <section aria-labelledby="as-creator" className="rounded-xl bg-[var(--hover-wash)] p-4">
+            <h3 id="as-creator" className="text-[0.875rem] font-semibold text-bone">Creators</h3>
+            <p className="mt-2 text-[0.8125rem] text-ash">{liveCreators.length ? `${liveCreators.length} on it · ${money(fees)} fees` : "None. Influencers, UGC creators, actors and talent go here — never as vendors."}</p>
+            {seesCreators(viewer) ? <Link href={`/admin/projects/${project.id}?assign=creator#creators`} className="crm-btn crm-btn-sm crm-btn-secondary mt-3">Assign creator</Link> : <p className="mt-3 text-[0.75rem] text-faint">The influencer team assigns creators.</p>}
+          </section>
+        </div>
+      </Card>
+
       <Card title="Files" action={<span className="text-[0.8125rem] text-ash">{project.workspaceId ? "Stored in Google Drive · new files are for admins until shared" : <>Stored in Genesis&apos;s Google Drive · clients and vendors see only their folders</>}</span>}>
         <ProjectFiles projectId={project.id} role="staff" folders={files.folders} files={files.files} drive={files.drive} agency={Boolean(project.workspaceId)} admin={fileAdmin(viewer)} label={`${projectRef(project.number)} · ${project.name}`} brief={project.brief ?? null} canDelete={await canDeleteFiles(project.id)} />
       </Card>
@@ -132,8 +191,21 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                       <a href={d.url} target="_blank" rel="noopener noreferrer" className="text-bone hover:underline">
                         {d.title} <span className="text-[0.8125rem] text-faint">v{d.version} · {d.kind.toLowerCase()}</span>
                       </a>
-                      <Status value={DELIVERABLE_STATUS[d.status]} />
+                      <span className="flex items-center gap-2">
+                        {latest.get(d.title) === d.id && <span className="text-[0.75rem] text-ash">{roundSummary(project.includedRounds, roundsUsed(project.deliverables, d.title))}</span>}
+                        <Status value={DELIVERABLE_STATUS[d.status]} />
+                      </span>
                     </div>
+                    {d.overLimit && !d.extraApprovedAt && (
+                      <div className="mt-2 rounded-lg bg-[#d97706]/10 px-3 py-2 text-[0.8125rem]">
+                        <p className="text-bone">These changes go past the {project.includedRounds} round{project.includedRounds === 1 ? "" : "s"} included. Price the extra round and get the client&apos;s OK before sending the next version.</p>
+                        <ActionForm action={approveExtraRound} submit="Client approved the extra round" tone="secondary" className="mt-2">
+                          <input type="hidden" name="id" value={d.id} />
+                          <input name="note" required maxLength={300} className="crm-input" placeholder="How they approved and the cost, e.g. email 21 Dec, ₹8,000" aria-label="Approval and cost" />
+                        </ActionForm>
+                      </div>
+                    )}
+                    {d.extraApprovedAt && <p className="mt-1 text-[0.75rem] text-ash">Extra round approved {date(d.extraApprovedAt)}: {d.extraNote}</p>}
                     {d.feedback && <p className="mt-1.5 whitespace-pre-wrap rounded-lg bg-[#ef4444]/10 px-3 py-2 text-[0.875rem] text-bone">Client: {d.feedback}</p>}
                     <div className="mt-2 flex flex-wrap gap-3 text-[0.75rem]">
                       {/* The approval steps (Genesis, 31 Oct 2026): internal review with the producer, then the client. */}
@@ -148,6 +220,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                             </button>
                           </form>
                         ))}
+                      <Link href={`/admin/projects/${project.id}/review/${d.id}`} className="font-medium text-bone hover:underline">Review &amp; comments{commentCount.get(d.id) ? ` (${commentCount.get(d.id)})` : ""}</Link>
+                      {d.status === "IN_REVIEW" && !d.linkRevokedAt && (
+                        <form action={revokeReviewLink}><input type="hidden" name="id" value={d.id} /><button className="text-ash hover:text-bone">Turn off email link</button></form>
+                      )}
+                      {d.linkRevokedAt && <span className="text-faint">email link off</span>}
                       <span className="text-faint">{dateTime(d.createdAt)}</span>
                     </div>
                   </li>
@@ -174,8 +251,13 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             </details>
           </Card>
 
-          {influence && (
-            <Card title="Creators on this campaign" action={<span className="text-[0.8125rem] text-ash">{project.creators.filter((c) => c.status !== "DROPPED").length} creators · {money(fees)} fees · {compact(views)} views</span>}>
+          {can(viewer, "finance") && <ProfitCard projectId={project.id} />}
+
+          {seesCreators(viewer) && <CreatorBookings projectId={project.id} quoteId={project.quoteId} viewer={viewer} />}
+
+          {(influence || project.creators.length > 0 || assign === "creator") && (
+            <div id="creators" className="scroll-mt-24">
+            <Card title={influence ? "Creators on this campaign" : "Creators on this project"} action={<span className="text-[0.8125rem] text-ash">{project.creators.filter((c) => c.status !== "DROPPED").length} creators · {money(fees)} fees · {compact(views)} views</span>}>
               {project.creators.length > 0 && (
                 <ul className="space-y-2">
                   {project.creators.map((c) => (
@@ -214,8 +296,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                   ))}
                 </ul>
               )}
-              <details className="mt-4 border-t border-[var(--glass-border)] pt-4" open={project.creators.length === 0}>
-                <summary className="cursor-pointer text-[0.9375rem] text-bone">＋ Shortlist from the influencer database</summary>
+              <details className="mt-4 border-t border-[var(--glass-border)] pt-4" open={project.creators.length === 0 || assign === "creator"}>
+                <summary className="cursor-pointer text-[0.9375rem] text-bone">＋ Add creators from the database</summary>
                 {pool.length === 0 ? (
                   <p className="mt-2 text-ash">
                     No more creators to add. <Link href="/admin/creators" className="crm-link">Add creators</Link>
@@ -240,6 +322,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 )}
               </details>
             </Card>
+            </div>
           )}
 
           <Card title="Messages with the client">
@@ -331,7 +414,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
                 <Field label="Stage"><Select name="stage" required defaultValue={String(project.stage)} options={stages.map((s, i) => [String(i), s] as const)} /></Field>
                 <Field label="Status"><Select name="status" required defaultValue={project.status} options={Object.entries(PROJECT_STATUS).map(([k, v]) => [k, v.label] as const)} /></Field>
                 <Field label="Producer"><Select name="managerId" defaultValue={project.managerId} options={staff} /></Field>
-                <Field label="Due"><input name="dueDate" type="date" defaultValue={dateValue(project.dueDate)} className="crm-input" /></Field>
+                <Field label="Start"><input name="startDate" type="date" defaultValue={dateValue(project.startDate)} className="crm-input" /></Field>
+                <Field label="Due" hint={project.firstDueDate && project.dueDate && project.firstDueDate.getTime() !== project.dueDate.getTime() ? `First due ${dateValue(project.firstDueDate)}` : undefined}><input name="dueDate" type="date" defaultValue={dateValue(project.dueDate)} className="crm-input" /></Field>
+                <Field label="Why the date moved" hint="Needed when you change a due date that was already set."><input name="dateReason" maxLength={300} className="crm-input" /></Field>
+                <Field label="Review rounds included" hint="Per piece; blank = no limit."><input name="includedRounds" type="number" min={0} max={20} defaultValue={project.includedRounds ?? ""} className="crm-input" /></Field>
                 <Field label="Pieces included"><input name="quota" type="number" min={0} defaultValue={project.quota ?? ""} className="crm-input" /></Field>
                 <Field label="Drive folder"><input name="driveUrl" type="url" defaultValue={project.driveUrl ?? ""} className="crm-input" /></Field>
               </div>
@@ -340,6 +426,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
             </ActionForm>
           </Card>
 
+          <div id="vendors" className="scroll-mt-24" />
           <Card title="Vendors & crew">
             {project.assignments.length > 0 && (
               <ul className="mb-4 space-y-2">

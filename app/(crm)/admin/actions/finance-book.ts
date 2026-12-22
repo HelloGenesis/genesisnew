@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 
 import { recordAuditLog } from "@/lib/audit";
+import { getPrisma } from "@/lib/db";
 import { toPaise } from "@/lib/crm/catalog";
 import { BOOK_COOKIE, financeViewer } from "@/lib/crm/finance-book";
 import { DIVISIONS, type Division } from "@/lib/crm/finance-calc";
-import { FinanceError, addManualDue, recordEntry, reverseEntry, saveAccount, seedDemo, todayFor, transfer, updateDue } from "@/lib/crm/finance-store";
+import { FinanceError, addCredit, addManualDue, recordEntry, reverseCredit, reverseEntry, saveAccount, seedDemo, todayFor, transfer, updateDue } from "@/lib/crm/finance-store";
 import { type ActionState, fail, ok, text } from "@/lib/crm/form-state";
 
 /** Finance: accounts, payments, receipts, transfers, reversals, dues and the demo book. */
@@ -144,6 +145,45 @@ export async function editFinanceDue(_: ActionState, form: FormData): Promise<Ac
     await recordAuditLog({ action: "finance.due_updated", entity: "finance_due", entityId: id, actorId: viewer.id, metadata: { expected, status } });
     done();
     return ok(status === "CANCELLED" ? "Cancelled." : "Saved.");
+  } catch (e) {
+    return fail(why(e));
+  }
+}
+
+/** A credit note or write-off against a due: lowers what's owed, moves no cash (Genesis, 21 Dec 2026). */
+export async function addFinanceCredit(_: ActionState, form: FormData): Promise<ActionState> {
+  const { viewer, demo } = await financeViewer();
+  const dueId = text(form, "dueId", 40);
+  const amountPaise = paise(form, "amount");
+  const reason = text(form, "reason", 300);
+  const date = text(form, "date", 10);
+  const key = text(form, "key", 80);
+  if (!dueId || !key) return fail("Missing due.");
+  if (!reason) return fail("Say what the credit is for (credit note, write-off, TDS…).");
+  if (!isDay(date)) return fail("Pick a date.");
+  const due = await getPrisma(null).financeDue.findUnique({ where: { id: dueId }, select: { sandbox: true } });
+  if (!due || due.sandbox !== demo) return fail("That due isn't in this book.");
+  try {
+    const id = await addCredit(dueId, { amountPaise, reason, reference: text(form, "reference", 80), date, idempotencyKey: key }, viewer.id);
+    await recordAuditLog({ action: "finance.credit_added", entity: "finance_due", entityId: dueId, actorId: viewer.id, metadata: { creditId: id, amountPaise, reason } });
+    done();
+    return ok("Credit saved. What's owed is lower; cash is unchanged.");
+  } catch (e) {
+    return fail(why(e));
+  }
+}
+
+export async function reverseFinanceCredit(_: ActionState, form: FormData): Promise<ActionState> {
+  const { viewer, demo } = await financeViewer();
+  const id = text(form, "id", 40);
+  if (!id) return fail("Missing credit.");
+  const c = await getPrisma(null).financeCredit.findUnique({ where: { id }, select: { sandbox: true, dueId: true } });
+  if (!c || c.sandbox !== demo) return fail("That credit isn't in this book.");
+  try {
+    await reverseCredit(id);
+    await recordAuditLog({ action: "finance.credit_reversed", entity: "finance_due", entityId: c.dueId, actorId: viewer.id, metadata: { creditId: id } });
+    done();
+    return ok("Credit reversed.");
   } catch (e) {
     return fail(why(e));
   }

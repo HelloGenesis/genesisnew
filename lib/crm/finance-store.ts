@@ -6,7 +6,7 @@ import { getPrisma } from "@/lib/db";
 
 import { todayIst } from "./catalog";
 import { listRecurring } from "./expense-plans";
-import { type CalcAccount, type CalcDue, type CalcEntry, type Division, addDays, canPay, dayInMonth, paidAgainst, statusAfter } from "./finance-calc";
+import { type CalcAccount, type CalcDue, type CalcEntry, type Division, addDays, canCredit, canPay, dayInMonth, paidAgainst, statusAfter } from "./finance-calc";
 import { slipFigures, sumLines } from "./payroll";
 import { getRun, listEmployees, listSlips, payrollSettings } from "./payroll-store";
 
@@ -44,11 +44,16 @@ export async function listEntries(demo: boolean, o: { from?: string; to?: string
   }));
 }
 
+/** The live credits on a due. */
+function credited(d: { credits?: { amountPaise: number }[] }) {
+  return (d.credits ?? []).reduce((n, c) => n + c.amountPaise, 0);
+}
+
 export async function listDues(demo: boolean, o: { ids?: string[] } = {}): Promise<DueRow[]> {
-  const rows = await db().financeDue.findMany({ where: { sandbox: demo, ...(o.ids ? { id: { in: o.ids } } : {}) }, orderBy: { dueDate: "asc" } });
+  const rows = await db().financeDue.findMany({ where: { sandbox: demo, ...(o.ids ? { id: { in: o.ids } } : {}) }, orderBy: { dueDate: "asc" }, include: { credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
   return rows.map((d) => ({
     id: d.id, direction: d.direction, kind: d.kind, title: d.title, counterparty: d.counterparty, division: d.division as Division, dueDate: day(d.dueDate), expectedDate: d.expectedDate ? day(d.expectedDate) : null,
-    amountPaise: d.amountPaise, status: d.status, sourceType: d.sourceType, sourceId: d.sourceId, refundable: d.refundable, note: d.note, projectId: d.projectId,
+    amountPaise: d.amountPaise, status: d.status, sourceType: d.sourceType, sourceId: d.sourceId, refundable: d.refundable, note: d.note, projectId: d.projectId, creditPaise: credited(d),
   }));
 }
 
@@ -69,6 +74,12 @@ async function gather(today: string): Promise<Draft[]> {
     const due = i.dueDate ? day(i.dueDate) : addDays(day(i.issueDate), i.paymentTermDays || 15);
     /* A paid or cancelled invoice only matters if it was ever a due here. */
     out.push({ direction: "IN", kind: "CLIENT", title: `Invoice ${i.number}`, counterparty: i.billToName, division: "MEDIA", dueDate: due, amountPaise: i.totalPaise, sourceType: "invoice", sourceId: i.id, status: i.status === "PAID" ? "PAID" : i.status === "CANCELLED" ? "CANCELLED" : undefined });
+  }
+
+  /* Creators and talent agencies: verified bills (lib/crm/bookings), kept apart from vendors (Genesis, 21 Dec 2026). */
+  const partnerBills = await prisma.partnerBill.findMany({ where: { status: { in: ["VERIFIED", "SCHEDULED", "PAID", "REJECTED"] } }, select: { id: true, number: true, amountPaise: true, taxPaise: true, status: true, dueDate: true, createdAt: true, creator: { select: { name: true } }, account: { select: { name: true } } } });
+  for (const b of partnerBills) {
+    out.push({ direction: "OUT", kind: "CREATOR", title: `Creator bill ${b.number}`, counterparty: b.account?.name ?? b.creator?.name ?? null, division: "MEDIA", dueDate: b.dueDate ? day(b.dueDate) : addDays(day(b.createdAt), 15), amountPaise: b.amountPaise + b.taxPaise, sourceType: "partner-bill", sourceId: b.id, status: b.status === "PAID" ? "PAID" : b.status === "REJECTED" ? "CANCELLED" : undefined });
   }
 
   /* Vendors and crew: approved bills. */
@@ -142,7 +153,7 @@ async function gather(today: string): Promise<Draft[]> {
 export async function syncDues(today = todayIst()) {
   const prisma = db();
   const drafts = await gather(today);
-  const existing = await prisma.financeDue.findMany({ where: { sandbox: false, sourceType: { not: "manual" } }, include: { entries: { select: { direction: true, amountPaise: true } } } });
+  const existing = await prisma.financeDue.findMany({ where: { sandbox: false, sourceType: { not: "manual" } }, include: { entries: { select: { direction: true, amountPaise: true } }, credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
   const byKey = new Map(existing.map((d) => [`${d.sourceType}|${d.sourceId}`, d]));
   let made = 0;
   for (const d of drafts) {
@@ -155,7 +166,7 @@ export async function syncDues(today = todayIst()) {
       continue;
     }
     const paid = have.entries.reduce((n, e) => n + (e.direction === have.direction ? e.amountPaise : -e.amountPaise), 0);
-    const status = have.status === "CANCELLED" && !d.status ? "CANCELLED" : d.status === "CANCELLED" ? "CANCELLED" : d.status === "PAID" ? "PAID" : statusAfter(d.amountPaise, paid, "OPEN");
+    const status = have.status === "CANCELLED" && !d.status ? "CANCELLED" : d.status === "CANCELLED" ? "CANCELLED" : d.status === "PAID" ? "PAID" : statusAfter(d.amountPaise, paid, "OPEN", credited(have));
     if (have.amountPaise !== d.amountPaise || day(have.dueDate) !== d.dueDate || have.status !== status || have.title !== d.title || (have.note ?? null) !== (d.note ?? null)) {
       await prisma.financeDue.update({ where: { id: have.id }, data: { amountPaise: d.amountPaise, dueDate: asDate(d.dueDate), status, title: d.title, counterparty: d.counterparty ?? null, note: d.note ?? null } });
     }
@@ -200,17 +211,27 @@ export async function recordEntry(input: {
       let counterparty = input.counterparty ?? null;
       if (input.dueId) {
         await tx.$queryRaw`SELECT id FROM crm_finance_dues WHERE id = ${input.dueId} FOR UPDATE`;
-        const due = await tx.financeDue.findUnique({ where: { id: input.dueId }, include: { entries: { select: { direction: true, amountPaise: true } } } });
+        const due = await tx.financeDue.findUnique({ where: { id: input.dueId }, include: { entries: { select: { direction: true, amountPaise: true } }, credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
         if (!due) throw new FinanceError("That due no longer exists.");
+        /* The same payment sent twice at once: the second waits on the lock, then finds the first (Genesis, 21 Dec 2026). */
+        const twin = await tx.financeEntry.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { id: true } });
+        if (twin) return { id: twin.id, created: false };
         if (due.sandbox !== account.sandbox) throw new FinanceError("That account and that due are in different books.");
         const paid = due.entries.reduce((n, e) => n + (e.direction === due.direction ? e.amountPaise : -e.amountPaise), 0);
-        const problem = canPay(due, paid, input.amountPaise);
+        const problem = canPay({ ...due, creditPaise: credited(due) }, paid, input.amountPaise);
         if (problem) throw new FinanceError(problem);
         direction = due.direction;
         kind = due.kind;
         division = due.division as Division;
         counterparty = counterparty ?? due.counterparty;
-        await tx.financeDue.update({ where: { id: due.id }, data: { status: statusAfter(due.amountPaise, paid + input.amountPaise, due.status) } });
+        const after = statusAfter(due.amountPaise, paid + input.amountPaise, due.status, credited(due));
+        await tx.financeDue.update({ where: { id: due.id }, data: { status: after } });
+        /* A creator bill paid in full: the bill and its bookings show paid. Cost doesn't change; only the payable goes (Genesis, 21 Dec 2026). */
+        if (due.sourceType === "partner-bill" && after === "PAID") {
+          await tx.partnerBill.update({ where: { id: due.sourceId }, data: { status: "PAID" } });
+          const ids = (await tx.billAllocation.findMany({ where: { billId: due.sourceId }, select: { assignmentId: true } })).map((x) => x.assignmentId);
+          await tx.creatorAssignment.updateMany({ where: { id: { in: ids } }, data: { settlement: "PAID" } });
+        }
       }
       const entry = await tx.financeEntry.create({
         data: { accountId: account.id, date: asDate(input.date), direction, amountPaise: input.amountPaise, division, kind, counterparty, method: input.method ?? null, reference: input.reference ?? null, note: input.note ?? null, dueId: input.dueId ?? null, idempotencyKey: input.idempotencyKey, sandbox: account.sandbox, createdById: actorId },
@@ -257,13 +278,56 @@ export async function reverseEntry(entryId: string, reason: string, actorId: str
       data: { accountId: e.accountId, date: asDate(todayFor(e.sandbox)), sandbox: e.sandbox, direction: e.direction === "IN" ? "OUT" : "IN", amountPaise: e.amountPaise, division: e.division, kind: e.kind, counterparty: e.counterparty, reference: e.reference, note: `Reversal: ${reason}`, dueId: e.dueId, transferId: null, reversalOfId: e.id, idempotencyKey: `reverse:${e.id}`, createdById: actorId },
     });
     if (e.dueId) {
-      const due = await tx.financeDue.findUnique({ where: { id: e.dueId }, include: { entries: { select: { direction: true, amountPaise: true } } } });
+      const due = await tx.financeDue.findUnique({ where: { id: e.dueId }, include: { entries: { select: { direction: true, amountPaise: true } }, credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
       if (due) {
         const paid = due.entries.reduce((n, x) => n + (x.direction === due.direction ? x.amountPaise : -x.amountPaise), 0);
-        await tx.financeDue.update({ where: { id: due.id }, data: { status: statusAfter(due.amountPaise, paid, due.status === "PAID" ? "OPEN" : due.status) } });
+        await tx.financeDue.update({ where: { id: due.id }, data: { status: statusAfter(due.amountPaise, paid, due.status === "PAID" ? "OPEN" : due.status, credited(due)) } });
       }
     }
     return back.id;
+  });
+}
+
+/**
+ * A credit note or write-off against a due (Genesis, 21 Dec 2026): what's
+ * owed goes down by that much; cash doesn't move. Locked like a payment so two
+ * at once can't take it below zero; one per form render.
+ */
+export async function addCredit(dueId: string, input: { amountPaise: number; reason: string; reference?: string | null; date: string; idempotencyKey: string }, actorId: string) {
+  const known = await db().financeCredit.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { id: true } });
+  if (known) return known.id;
+  try {
+    return await db().$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM crm_finance_dues WHERE id = ${dueId} FOR UPDATE`;
+      const due = await tx.financeDue.findUnique({ where: { id: dueId }, include: { entries: { select: { direction: true, amountPaise: true } }, credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
+      if (!due) throw new FinanceError("That due no longer exists.");
+      const paid = due.entries.reduce((n, e) => n + (e.direction === due.direction ? e.amountPaise : -e.amountPaise), 0);
+      const problem = canCredit({ ...due, creditPaise: credited(due) }, paid, input.amountPaise);
+      if (problem) throw new FinanceError(problem);
+      const credit = await tx.financeCredit.create({ data: { dueId, amountPaise: input.amountPaise, reason: input.reason, reference: input.reference ?? null, date: asDate(input.date), idempotencyKey: input.idempotencyKey, sandbox: due.sandbox, createdById: actorId } });
+      await tx.financeDue.update({ where: { id: dueId }, data: { status: statusAfter(due.amountPaise, paid, due.status, credited(due) + input.amountPaise) } });
+      return credit.id;
+    });
+  } catch (e) {
+    /* The same form sent twice at once: the other request saved it. */
+    if (isUnique(e)) {
+      const again = await db().financeCredit.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { id: true } });
+      if (again) return again.id;
+    }
+    throw e;
+  }
+}
+
+/** Takes a credit back (kept, marked reversed); the due reopens by that much. */
+export async function reverseCredit(creditId: string) {
+  return db().$transaction(async (tx) => {
+    const c = await tx.financeCredit.findUnique({ where: { id: creditId } });
+    if (!c) throw new FinanceError("That credit no longer exists.");
+    if (c.reversedAt) throw new FinanceError("Already reversed.");
+    await tx.financeCredit.update({ where: { id: c.id }, data: { reversedAt: new Date() } });
+    const due = await tx.financeDue.findUniqueOrThrow({ where: { id: c.dueId }, include: { entries: { select: { direction: true, amountPaise: true } }, credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
+    const paid = due.entries.reduce((n, e) => n + (e.direction === due.direction ? e.amountPaise : -e.amountPaise), 0);
+    await tx.financeDue.update({ where: { id: due.id }, data: { status: statusAfter(due.amountPaise, paid, due.status === "PAID" ? "OPEN" : due.status, credited(due)) } });
   });
 }
 
@@ -276,7 +340,7 @@ export async function addManualDue(demo: boolean, input: { direction: "IN" | "OU
 
 export async function updateDue(id: string, data: { expectedDate?: string | null; dueDate?: string; status?: "CANCELLED" | "OPEN"; division?: Division; note?: string | null }) {
   const prisma = db();
-  const due = await prisma.financeDue.findUnique({ where: { id }, include: { entries: { select: { direction: true, amountPaise: true } } } });
+  const due = await prisma.financeDue.findUnique({ where: { id }, include: { entries: { select: { direction: true, amountPaise: true } }, credits: { where: { reversedAt: null }, select: { amountPaise: true } } } });
   if (!due) throw new FinanceError("That due no longer exists.");
   const paid = due.entries.reduce((n, e) => n + (e.direction === due.direction ? e.amountPaise : -e.amountPaise), 0);
   if (data.status === "CANCELLED" && paid > 0) throw new FinanceError("Part of this is paid. Reverse the payments first.");
@@ -287,7 +351,7 @@ export async function updateDue(id: string, data: { expectedDate?: string | null
       ...(data.dueDate ? { dueDate: asDate(data.dueDate) } : {}),
       ...(data.division ? { division: data.division } : {}),
       ...(data.note !== undefined ? { note: data.note } : {}),
-      ...(data.status === "CANCELLED" ? { status: "CANCELLED" } : data.status === "OPEN" ? { status: statusAfter(due.amountPaise, paid, "OPEN") } : {}),
+      ...(data.status === "CANCELLED" ? { status: "CANCELLED" } : data.status === "OPEN" ? { status: statusAfter(due.amountPaise, paid, "OPEN", credited(due)) } : {}),
     },
   });
 }

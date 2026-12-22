@@ -6,7 +6,7 @@ import { money } from "@/lib/crm/catalog";
 import { DIVISIONS } from "@/lib/crm/finance-calc";
 import type { AccountRow } from "@/lib/crm/finance-store";
 
-import { addFinanceDue, editFinanceDue, moveBetweenAccounts, recordFinanceEntry, reverseFinanceEntry, saveFinanceAccount } from "../actions/finance-book";
+import { addFinanceCredit, addFinanceDue, editFinanceDue, moveBetweenAccounts, recordFinanceEntry, reverseFinanceCredit, reverseFinanceEntry, saveFinanceAccount } from "../actions/finance-book";
 
 /** Finance's short forms, each opened in a Drawer. A fresh one-time key per render stops a double post. */
 
@@ -148,6 +148,32 @@ export function ReverseForm({ id }: { id: string }) {
     <ActionForm action={reverseFinanceEntry} submit="Reverse" tone="secondary" confirm="Reverse this entry? A matching opposite entry is added; the original stays on record.">
       <input type="hidden" name="id" value={id} />
       <Field label="Why"><input name="reason" required className={input} placeholder="Bounced, entered twice…" /></Field>
+    </ActionForm>
+  );
+}
+
+/** A credit note, write-off or tax withheld: lowers what's owed without moving cash. */
+export function CreditForm({ dueId, left, today }: { dueId: string; left: number; today: string }) {
+  return (
+    <ActionForm action={addFinanceCredit} submit="Save credit" tone="secondary" reset confirm="Lower what's owed by this amount? Cash doesn't change.">
+      <h3 className="text-[0.875rem] font-semibold text-bone">Credit or write-off</h3>
+      <p className="text-[0.75rem] text-ash">For a credit note, a discount agreed after billing, or tax the client withheld. Up to {money(left)}.</p>
+      <input type="hidden" name="dueId" value={dueId} />
+      <input type="hidden" name="key" value={randomUUID()} />
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Amount (₹)"><input name="amount" inputMode="decimal" required className={input} /></Field>
+        <Field label="Date"><input type="date" name="date" required defaultValue={today} className={input} /></Field>
+      </div>
+      <Field label="What for"><input name="reason" required maxLength={300} className={input} placeholder="Credit note CN-12 · TDS withheld · write-off" /></Field>
+      <Field label="Reference"><input name="reference" maxLength={80} className={input} /></Field>
+    </ActionForm>
+  );
+}
+
+export function ReverseCreditForm({ id }: { id: string }) {
+  return (
+    <ActionForm action={reverseFinanceCredit} submit="Reverse" tone="secondary" confirm="Reverse this credit? What's owed goes back up." inline>
+      <input type="hidden" name="id" value={id} />
     </ActionForm>
   );
 }

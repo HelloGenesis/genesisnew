@@ -302,6 +302,9 @@ model Account {
   vendorInvoices VendorInvoice[]
   quotes         Quote[]
   files          DriveFile[]
+  representedBookings CreatorAssignment[] @relation("BookingPayee")
+  partnerBills  PartnerBill[]
+  retainers     Retainer[]
 
   @@index([kind, status])
   @@index([parentId])
@@ -744,6 +747,12 @@ model Project {
   manager        User?         @relation("ProjectManager", fields: [managerId], references: [id], onDelete: SetNull)
   startDate      DateTime?     @map("start_date") @db.Date
   dueDate        DateTime?     @map("due_date") @db.Date
+  /// The first due date ever set, kept when the date moves (Genesis, 21 Dec 2026); every change is on the timeline.
+  firstDueDate   DateTime?     @map("first_due_date") @db.Date
+  /// Client review rounds included in the price, per deliverable (Genesis, 21 Dec 2026); null = not limited.
+  includedRounds Int?          @map("included_rounds")
+  bookings       TeamBooking[]
+  creatorBookings CreatorAssignment[]
   /// Pieces included (videos, posts, creators) — for the "3 of 4 delivered" count.
   quota          Int?
   brief          String?
@@ -810,6 +819,16 @@ model Deliverable {
   reviewedAt   DateTime?         @map("reviewed_at")
   createdAt    DateTime          @default(now()) @map("created_at")
   updatedAt    DateTime          @updatedAt @map("updated_at")
+  /// The client asked for changes on this version: one review round used (a round is one decision, however many comments).
+  roundUsed    Boolean           @default(false) @map("round_used")
+  /// That round went past the rounds included; the next version waits for an approved change request.
+  overLimit    Boolean           @default(false) @map("over_limit")
+  /// When the client approved the extra round, and its cost note.
+  extraApprovedAt DateTime?      @map("extra_approved_at")
+  extraNote    String?           @map("extra_note")
+  /// Review link turned off: the email link stops working; the portal still follows its own permissions.
+  linkRevokedAt DateTime?        @map("link_revoked_at")
+  comments     DeliverableComment[]
 
   @@index([projectId, status])
   @@map("crm_deliverables")
@@ -1022,6 +1041,9 @@ model Creator {
   updatedAt        DateTime    @updatedAt @map("updated_at")
 
   campaigns        CampaignCreator[]
+  bookings      CreatorAssignment[]
+  bills         PartnerBill[]
+  access        CreatorAccess[]
 
   /* One per platform and handle in each CRM: partial unique indexes in migration 15 (Genesis's, and each agency's). */
   @@index([tier])
@@ -1466,6 +1488,12 @@ model Brief {
   createdById  String?    @map("created_by_id")
   createdAt    DateTime   @default(now()) @map("created_at")
   updatedAt    DateTime   @updatedAt @map("updated_at")
+  /// Which kind of brief (lib/crm/brief-types): ai-video, influencer, production, social, design, event; null = general.
+  kind         String?
+  /// The answers for that kind's own questions.
+  answers      Json?
+  version      Int        @default(1)
+  versions     BriefVersion[]
 
   @@index([leadId])
   @@index([accountId])
@@ -2040,6 +2068,26 @@ model FinanceEntry {
   @@map("crm_finance_entries")
 }
 
+/// A credit note or write-off against a due (Genesis, 21 Dec 2026): lowers what's owed, never counts as cash. Reversed, not deleted.
+model FinanceCredit {
+  id          String     @id @default(cuid())
+  dueId       String     @map("due_id")
+  due         FinanceDue @relation(fields: [dueId], references: [id], onDelete: Cascade)
+  amountPaise Int        @map("amount_paise")
+  reason      String
+  reference   String?
+  date        DateTime   @db.Date
+  reversedAt  DateTime?  @map("reversed_at")
+  /// One per form render: a double click or retry saves it once.
+  idempotencyKey String? @unique @map("idempotency_key")
+  sandbox     Boolean    @default(false)
+  createdById String?    @map("created_by_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  @@index([dueId])
+  @@map("crm_finance_credits")
+}
+
 /// Something to pay (PAY) or to collect (RECEIVE) by a date: a salary, rent, a bill, a renewal, a client invoice. Made once per source (sourceType + sourceId), so syncing again never doubles it. Paid = the entries against it.
 model FinanceDue {
   id             String           @id @default(cuid())
@@ -2067,8 +2115,261 @@ model FinanceDue {
   updatedAt      DateTime         @updatedAt @map("updated_at")
 
   entries        FinanceEntry[]
+  credits        FinanceCredit[]
 
   @@unique([sourceType, sourceId])
   @@index([status, dueDate])
   @@map("crm_finance_dues")
+}
+
+/// A saved copy of a brief each time it changes (Genesis, 21 Dec 2026); the copy at conversion is the approved one.
+model BriefVersion {
+  id          String   @id @default(cuid())
+  briefId     String   @map("brief_id")
+  brief       Brief    @relation(fields: [briefId], references: [id], onDelete: Cascade)
+  version     Int
+  data        Json
+  note        String?
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([briefId, version])
+  @@map("crm_brief_versions")
+}
+
+/// A comment on one version of a deliverable: at a time (or range) in a video, internal or for the client (Genesis, 21 Dec 2026).
+model DeliverableComment {
+  id            String      @id @default(cuid())
+  deliverableId String      @map("deliverable_id")
+  deliverable   Deliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+  parentId      String?     @map("parent_id")
+  authorId      String?     @map("author_id")
+  authorName    String      @map("author_name")
+  /// "staff", "client" or "partner".
+  authorKind    String      @default("staff") @map("author_kind")
+  body          String
+  atSeconds     Float?      @map("at_seconds")
+  untilSeconds  Float?      @map("until_seconds")
+  /// Internal comments never reach the client or partners.
+  internal      Boolean     @default(false)
+  resolvedAt    DateTime?   @map("resolved_at")
+  resolvedById  String?     @map("resolved_by_id")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@index([deliverableId])
+  @@map("crm_deliverable_comments")
+}
+
+/// Hours a person is booked for a week: on a project, tentatively, or away (leave, holiday) (Genesis, 21 Dec 2026).
+model TeamBooking {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  projectId   String?  @map("project_id")
+  project     Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// WORK, LEAVE or HOLIDAY.
+  kind        String   @default("WORK")
+  role        String?
+  /// Monday of the week (Asia/Kolkata).
+  weekStart   DateTime @map("week_start") @db.Date
+  /// Hours × 10, so 7.5 h is 75.
+  tenths      Int
+  tentative   Boolean  @default(false)
+  note        String?
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([weekStart])
+  @@index([userId, weekStart])
+  @@index([projectId])
+  @@map("crm_team_bookings")
+}
+
+/// A person's working hours and skills, for the planner. Pay and cost rates never live here.
+model TeamCapacity {
+  userId      String   @id @map("user_id")
+  weeklyHours Int      @default(40) @map("weekly_hours")
+  skills      String[] @default([])
+  division    String?
+  active      Boolean  @default(true)
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("crm_team_capacity")
+}
+
+/// A creator booked on a project (Genesis, 21 Dec 2026, module 12A): separate from the shortlist (CampaignCreator).
+/// Booking, production and settlement are separate states; costs, client price and margin stay internal.
+model CreatorAssignment {
+  id              String    @id @default(cuid())
+  projectId       String    @map("project_id")
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  creatorId       String    @map("creator_id")
+  creator         Creator   @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  /// lib/crm/creator-rules ENGAGEMENTS.
+  engagement      String    @default("INFLUENCER")
+  booking         String    @default("DRAFT")
+  production      String    @default("NOT_STARTED")
+  settlement      String    @default("UNBILLED")
+  availability    String    @default("UNKNOWN")
+  feePaise        Int?      @map("fee_paise")
+  clientPricePaise Int?     @map("client_price_paise")
+  barterItem      String?   @map("barter_item")
+  commissionPercent Float?  @map("commission_percent")
+  salesPaise      Int?      @map("sales_paise")
+  returnsPaise    Int?      @map("returns_paise")
+  /// Paid through an agency (payee) rather than the creator.
+  payeeAccountId  String?   @map("payee_account_id")
+  payee           Account?  @relation("BookingPayee", fields: [payeeAccountId], references: [id], onDelete: SetNull)
+  brandAccountId  String?   @map("brand_account_id")
+  rightsChannels  String[]  @default([]) @map("rights_channels")
+  rightsTerritory String?   @map("rights_territory")
+  rightsTrigger   String?   @map("rights_trigger")
+  rightsStart     DateTime? @map("rights_start") @db.Date
+  rightsMonths    Int?      @map("rights_months")
+  exclusivity     String?
+  consentEvidence String?   @map("consent_evidence")
+  consentExpiry   DateTime? @map("consent_expiry") @db.Date
+  brandApproved   Boolean   @default(false) @map("brand_approved")
+  conflict        Boolean   @default(false)
+  terms           String?
+  ownerId         String?   @map("owner_id")
+  /// The plan line it came from (stable key per project); the plan's revision is kept apart.
+  importKey       String?   @map("import_key")
+  sourceQuoteId   String?   @map("source_quote_id")
+  sourceRevision  Int?      @map("source_revision")
+  replacesId      String?   @map("replaces_id")
+  endReason       String?   @map("end_reason")
+  /// Earned fee or cancellation charge that stays owed after a cancel or replacement.
+  earnedPaise     Int       @default(0) @map("earned_paise")
+  createdById     String?   @map("created_by_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deliverables    CreatorDeliverable[]
+  allocations     BillAllocation[]
+
+  @@unique([projectId, importKey])
+  @@index([creatorId])
+  @@index([projectId, booking])
+  @@map("crm_creator_assignments")
+}
+
+/// One thing a booked creator owes, with its own completion evidence (lib/crm/creator-rules deliverableDone).
+model CreatorDeliverable {
+  id              String            @id @default(cuid())
+  assignmentId    String            @map("assignment_id")
+  assignment      CreatorAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  title           String
+  format          String?
+  quantity        Int               @default(1)
+  platform        String?
+  location        String?
+  brandAccountId  String?           @map("brand_account_id")
+  dueDate         DateTime?         @map("due_date") @db.Date
+  needsPost       Boolean           @default(false) @map("needs_post")
+  needsTag        Boolean           @default(false) @map("needs_tag")
+  needsLiveLink   Boolean           @default(false) @map("needs_live_link")
+  needsAttendance Boolean           @default(false) @map("needs_attendance")
+  /// TODO, SUBMITTED, CHANGES, APPROVED, DONE.
+  status          String            @default("TODO")
+  fileUrl         String?           @map("file_url")
+  liveUrl         String?           @map("live_url")
+  liveVerifiedAt  DateTime?         @map("live_verified_at")
+  tagVerified     Boolean           @default(false) @map("tag_verified")
+  attendedAt      DateTime?         @map("attended_at")
+  handedOverAt    DateTime?         @map("handed_over_at")
+  metrics         Json?
+  metricsAt       DateTime?         @map("metrics_at")
+  feedback        String?
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  @@index([assignmentId])
+  @@map("crm_creator_deliverables")
+}
+
+/// A bill from a creator or an agency, split across the bookings it covers (Genesis, 21 Dec 2026).
+model PartnerBill {
+  id           String    @id @default(cuid())
+  /// CREATOR or AGENCY.
+  payeeKind    String    @map("payee_kind")
+  creatorId    String?   @map("creator_id")
+  creator      Creator?  @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  accountId    String?   @map("account_id")
+  account      Account?  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  /// creator id or account id, for the per-payee number rule.
+  payeeKey     String    @map("payee_key")
+  number       String
+  amountPaise  Int       @map("amount_paise")
+  taxPaise     Int       @default(0) @map("tax_paise")
+  /// RECEIVED, VERIFIED, SCHEDULED, PAID, DISPUTED, REJECTED.
+  status       String    @default("RECEIVED")
+  fileUrl      String?   @map("file_url")
+  note         String?
+  dueDate      DateTime? @map("due_date") @db.Date
+  submittedById String?  @map("submitted_by_id")
+  verifiedById String?   @map("verified_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  allocations  BillAllocation[]
+
+  @@unique([payeeKey, number])
+  @@map("crm_partner_bills")
+}
+
+model BillAllocation {
+  id           String            @id @default(cuid())
+  billId       String            @map("bill_id")
+  bill         PartnerBill       @relation(fields: [billId], references: [id], onDelete: Cascade)
+  assignmentId String            @map("assignment_id")
+  assignment   CreatorAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict)
+  amountPaise  Int               @map("amount_paise")
+
+  @@unique([billId, assignmentId])
+  @@index([assignmentId])
+  @@map("crm_bill_allocations")
+}
+
+/// Who may act for a creator in the partner portal: the creator (SELF) or a representative, scoped (Genesis, 21 Dec 2026).
+model CreatorAccess {
+  id          String    @id @default(cuid())
+  creatorId   String    @map("creator_id")
+  creator     Creator   @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  email       String
+  /// SELF or REPRESENTATIVE.
+  role        String    @default("SELF")
+  agencyId    String?   @map("agency_id")
+  canSeeRates Boolean   @default(true) @map("can_see_rates")
+  canBill     Boolean   @default(false) @map("can_bill")
+  revokedAt   DateTime? @map("revoked_at")
+  createdById String?   @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@unique([creatorId, email])
+  @@index([email])
+  @@map("crm_creator_access")
+}
+
+/// A monthly retainer (Genesis, 21 Dec 2026): ongoing scope for a fixed monthly fee. MRR = active retainers only (lib/crm/retainers).
+model Retainer {
+  id           String    @id @default(cuid())
+  accountId    String    @map("account_id")
+  account      Account   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  name         String
+  scope        String?
+  monthlyPaise Int       @map("monthly_paise")
+  startDate    DateTime  @map("start_date") @db.Date
+  /// End of the first term; null = open-ended.
+  endDate      DateTime? @map("end_date") @db.Date
+  autoRenew    Boolean   @default(false) @map("auto_renew")
+  termMonths   Int?      @map("term_months")
+  pausedFrom   DateTime? @map("paused_from") @db.Date
+  pausedUntil  DateTime? @map("paused_until") @db.Date
+  endedAt      DateTime? @map("ended_at") @db.Date
+  endReason    String?   @map("end_reason")
+  ownerId      String?   @map("owner_id")
+  createdById  String?   @map("created_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([accountId])
+  @@map("crm_retainers")
 }

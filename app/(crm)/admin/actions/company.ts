@@ -11,6 +11,8 @@ import { BILLING_CYCLE, EXPENSE_CATEGORY, RENTAL_KINDS, nextCycle } from "@/lib/
 import { saveRecurring } from "@/lib/crm/expense-plans";
 import { type ActionState, day, fail, links, ok, text } from "@/lib/crm/form-state";
 import { requireStaff } from "@/lib/crm/session";
+import { briefScope } from "@/lib/crm/scope";
+import { briefMissing, briefType, readAnswers } from "@/lib/crm/brief-types";
 
 /** Expenses, Genesis's own subscriptions, GST and briefs. Money is finance and owners; briefs are sales. */
 
@@ -218,22 +220,42 @@ export async function saveBrief(_: ActionState, form: FormData): Promise<ActionS
     references: links(form, "references"),
     notes: text(form, "notes"),
   };
+  /* The type's own questions (lib/crm/brief-types); a brief can be saved half-done and finished later. */
+  const kindKey = briefType(text(form, "kind", 40))?.key ?? null;
+  const { answers, missing } = readAnswers(kindKey, (n) => (form.has(n) ? String(form.get(n)) : null));
+  const full = { ...data, kind: kindKey, answers };
+  const prisma = getPrisma();
   if (id) {
-    await getPrisma().brief.update({ where: { id }, data });
+    /* Only a brief this person may see; every change is kept as a version (Genesis, 21 Dec 2026). */
+    const before = await prisma.brief.findFirst({ where: { id, ...briefScope(viewer) } });
+    if (!before) return fail("That brief isn't yours to edit.");
+    const snapshot = (b: Record<string, unknown>) => JSON.stringify(Object.fromEntries(Object.keys(full).map((k) => [k, b[k] instanceof Date ? (b[k] as Date).toISOString() : (b[k] ?? null)])));
+    const changed = snapshot(before as unknown as Record<string, unknown>) !== snapshot(full as unknown as Record<string, unknown>);
+    if (changed) {
+      await prisma.$transaction([
+        prisma.brief.update({ where: { id }, data: { ...full, version: before.version + 1 } }),
+        prisma.briefVersion.create({ data: { briefId: id, version: before.version + 1, data: JSON.parse(snapshot(full as unknown as Record<string, unknown>)), createdById: viewer.id } }),
+      ]);
+    }
     done();
-    return ok("Saved.");
+    return ok(!changed ? "No changes." : missing.length ? `Saved as v${before.version + 1}. Still needed: ${missing.join(", ")}.` : `Saved as v${before.version + 1}.`);
   }
-  const brief = await getPrisma().brief.create({ data: { ...data, createdById: viewer.id } });
+  const brief = await prisma.brief.create({ data: { ...full, createdById: viewer.id } });
+  await prisma.briefVersion.create({ data: { briefId: brief.id, version: 1, data: JSON.parse(JSON.stringify(full)), createdById: viewer.id } });
   if (data.leadId) await getPrisma().activity.create({ data: { leadId: data.leadId, kind: "NOTE", actorId: viewer.id, body: `Brief added: ${title}` } }).catch(() => undefined);
   done();
   redirect(`/admin/briefs/${brief.id}`);
 }
 
 export async function setBriefStatus(form: FormData) {
-  await requireStaff("sales");
   const id = text(form, "id");
   const status = text(form, "status");
   if (!id || !status || !["NEW", "QUOTED", "WON", "ON_HOLD", "LOST"].includes(status)) return;
+  const viewer = await requireStaff("sales");
+  const brief = await getPrisma().brief.findFirst({ where: { id, ...briefScope(viewer) } });
+  if (!brief) return;
+  /* Quoted or won needs the type's required answers (save-and-resume until then). */
+  if ((status === "QUOTED" || status === "WON") && briefMissing(brief).length) return;
   await getPrisma().brief.update({ where: { id }, data: { status } });
   done();
 }

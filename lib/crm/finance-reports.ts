@@ -5,6 +5,7 @@ import { getPrisma } from "@/lib/db";
 import { DIVISIONS, divisionLabel, outstanding, project } from "./finance-calc";
 import { financeSnapshot } from "./finance-store";
 import { slipFigures } from "./payroll";
+import { projectProfits } from "./profit";
 import { listSlips } from "./payroll-store";
 
 /** Finance's reports as plain tables (shown on the page, downloaded as CSV). */
@@ -48,7 +49,7 @@ export async function financeReports(demo: boolean): Promise<Report[]> {
   const payroll: Report = { key: "payroll", title: "Payroll by month", head: ["Month", "People", "Gross", "Deductions", "Net pay", "Cost to company"], money: [2, 3, 4, 5], rows: [] };
   /* Spend by category, from Expenses. */
   const category: Report = { key: "category", title: "Spend by category", note: "From Expenses, the last 6 months.", head: ["Category", "Amount", "GST", "Entries"], money: [1, 2], rows: [] };
-  const margins: Report = { key: "margins", title: "Project margins", note: "Invoiced to clients against expenses booked to the project.", head: ["Project", "Invoiced", "Costs", "Margin", "Margin %"], money: [1, 2, 3], rows: [] };
+  const margins: Report = { key: "margins", title: "Project profit", note: "Issued invoices before GST against direct cost: expenses booked to the project plus matched creator and vendor bills. Committed = confirmed but not yet billed. Drafts never count.", head: ["Project", "Revenue", "Direct cost", "Committed", "Profit", "Margin %", "Markup %"], money: [1, 2, 3, 4], rows: [] };
   if (!demo) {
     const slips = await listSlips();
     payroll.rows = months.map((m) => {
@@ -59,17 +60,12 @@ export async function financeReports(demo: boolean): Promise<Report[]> {
     const groups = await prisma.expense.groupBy({ by: ["category"], where: { date: { gte: new Date(`${months[0]}-01T00:00:00Z`) } }, _sum: { amountPaise: true, gstPaise: true }, _count: true });
     category.rows = groups.sort((a, b) => (b._sum.amountPaise ?? 0) - (a._sum.amountPaise ?? 0)).map((g) => [g.category.replace(/_/g, " ").toLowerCase(), rs(g._sum.amountPaise ?? 0), rs(g._sum.gstPaise ?? 0), g._count]);
     const projects = await prisma.project.findMany({ where: { workspaceId: null }, select: { id: true, name: true, quoteId: true }, take: 200, orderBy: { createdAt: "desc" } });
-    const costs = await prisma.expense.groupBy({ by: ["projectId"], where: { projectId: { in: projects.map((p) => p.id) } }, _sum: { amountPaise: true } });
-    const quoteIds = projects.map((p) => p.quoteId).filter(Boolean) as string[];
-    const inv = quoteIds.length ? await prisma.invoice.groupBy({ by: ["quoteId"], where: { quoteId: { in: quoteIds }, status: { in: ["SENT", "PAID"] } }, _sum: { subtotalPaise: true } }) : [];
+    const profits = await projectProfits(projects.map((p) => p.id));
+    const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%`);
     margins.rows = projects
-      .map((p) => {
-        const billed = inv.find((i) => i.quoteId === p.quoteId)?._sum.subtotalPaise ?? 0;
-        const cost = costs.find((c) => c.projectId === p.id)?._sum.amountPaise ?? 0;
-        return { p, billed, cost };
-      })
-      .filter((x) => x.billed || x.cost)
-      .map(({ p, billed, cost }) => [p.name, rs(billed), rs(cost), rs(billed - cost), billed ? `${Math.round(((billed - cost) / billed) * 100)}%` : "—"]);
+      .map((p) => ({ p, f: profits.get(p.id)! }))
+      .filter(({ f }) => f && (f.revenue || f.actualCost || f.committed))
+      .map(({ p, f }) => [p.name, rs(f.revenue), rs(f.actualCost), rs(f.committed), rs(f.profit), pct(f.margin), pct(f.markup)]);
   }
 
   const rows = outstanding(dues, entries, today);

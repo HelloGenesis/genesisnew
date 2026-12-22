@@ -1,12 +1,15 @@
 import { Field, Select } from "@/components/crm/ui";
 import { DIVISION_LABEL } from "@/lib/crm/catalog";
 
+import { KindFields } from "./kind-fields";
+
 export const PLATFORMS = ["Instagram", "YouTube", "LinkedIn", "Facebook", "X", "Website", "TV / OTT", "Print", "Events", "WhatsApp"];
 export const BRIEF_STATUS: Record<string, string> = { NEW: "New", QUOTED: "Quoted", WON: "Won", ON_HOLD: "On hold", LOST: "Lost" };
 
 type BriefValues = {
   id?: string; title?: string; leadId?: string | null; accountId?: string | null; division?: string | null; services?: string[]; objective?: string | null; audience?: string | null;
   deliverables?: string | null; platforms?: string[]; budgetPaise?: number | null; deadline?: Date | null; duration?: string | null; references?: string[]; notes?: string | null;
+  kind?: string | null; answers?: unknown;
 };
 
 /** The brief form, for a new lead or an existing client. `about` picks which: "lead:<id>" or "account:<id>". */
@@ -50,6 +53,7 @@ export function BriefFields({ brief, leads, accounts }: { brief?: BriefValues; l
           ))}
         </div>
       </fieldset>
+      <KindFields kind={brief?.kind} answers={(brief?.answers ?? null) as Record<string, string> | null} />
       <Field label="References" hint="Links, one a line: decks, Drive folders, reference videos."><textarea name="references" defaultValue={brief?.references?.join("\n")} className="crm-input !min-h-16" /></Field>
       <Field label="Notes"><textarea name="notes" defaultValue={brief?.notes ?? ""} className="crm-input !min-h-16" placeholder="Anything else from the call" /></Field>
     </>
