@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { googleLoginEnabled, googleLoginUrl, LOGIN_STATE_COOKIE, loginStateCookieOptions, newLoginState } from "@/lib/crm/google-login";
+import { googleLoginEnabled, googleLoginUrl, LOGIN_STATE_COOKIE, loginStateCookieOptions, newLoginState, previewLoginHost } from "@/lib/crm/google-login";
 import { safeNext } from "@/lib/crm/session";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +9,8 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const url = new URL(request.url);
   if (!googleLoginEnabled()) return NextResponse.redirect(new URL("/login?error=unavailable", url.origin));
+  const fixed = previewLoginHost();
+  if (fixed && url.host !== fixed) return NextResponse.redirect(`https://${fixed}/login/google${url.search}`);
   const next = safeNext(url.searchParams.get("next"), "");
   const { state, cookie } = newLoginState(next);
   const response = NextResponse.redirect(googleLoginUrl(url.origin, state));

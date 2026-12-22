@@ -14,8 +14,13 @@ import { googleConfigured } from "./google";
  */
 export const LOGIN_STATE_COOKIE = "gm_google_login";
 
-/* Off on Vercel previews: Google only returns to registered addresses, so it fails there (redirect_uri_mismatch). The email code works. */
-export const googleLoginEnabled = () => process.env.VERCEL_ENV !== "preview" && googleConfigured() && Boolean(process.env.CRM_SESSION_SECRET);
+/*
+ * Google only returns to registered addresses, and every Vercel preview build has its own. So on a
+ * preview, sign-in runs on the branch's fixed address (pricing's is registered), never the build's.
+ */
+export const previewLoginHost = () => (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF === "pricing" ? process.env.VERCEL_BRANCH_URL || null : null);
+
+export const googleLoginEnabled = () => (process.env.VERCEL_ENV !== "preview" || Boolean(previewLoginHost())) && googleConfigured() && Boolean(process.env.CRM_SESSION_SECRET);
 
 export const loginStateCookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge: 600 };
 
